@@ -8,14 +8,35 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR"
 [[ "$DIR" != *[[:space:]\|\&]* ]] || { echo "The folder path must not contain spaces, | or &: $DIR"; exit 1; }
 
-NODE="$(command -v node)" || { echo "Node.js is missing. Install version 22.18 or newer."; exit 1; }
-NODE="$(readlink -f "$NODE")"
-"$NODE" -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=18)?0:1)' ||
-  { echo "Node.js 22.18 or newer is needed. Found $("$NODE" --version)."; exit 1; }
+# Use the server's Node.js if it is new enough. Otherwise put a private copy in .node/.
+# This build also runs on old systems such as Ubuntu 18.04 (glibc 2.17 or newer).
+NODE_VERSION=v24.24.0
+NODE_SHA256=bfb8d5a13d03c45f656b8dabc1b65447334aa95e6876846fcb7b8174b2a5e3ee
+node_ok() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=18)?0:1)' 2>/dev/null; }
 
-echo "Building"
-npm ci --no-audit --no-fund
-npm run build
+NODE="$(command -v node || true)"
+if [[ -z "$NODE" ]] || ! node_ok "$NODE"; then
+  NODE="$DIR/.node/bin/node"
+  if [[ ! -x "$NODE" || "$("$NODE" --version)" != "$NODE_VERSION" ]]; then
+    [[ "$(uname -m)" == x86_64 ]] || { echo "Install Node.js 22.18 or newer, then run this again."; exit 1; }
+    echo "Downloading Node.js $NODE_VERSION into .node/ (only for this app)"
+    rm -rf .node .node-new
+    mkdir .node-new
+    curl -fL --retry 3 --progress-bar -o .node-new/node.tar.gz \
+      "https://unofficial-builds.nodejs.org/download/release/$NODE_VERSION/node-$NODE_VERSION-linux-x64-glibc-217.tar.gz"
+    echo "$NODE_SHA256  .node-new/node.tar.gz" | sha256sum -c --quiet
+    tar -xzf .node-new/node.tar.gz -C .node-new --strip-components=1
+    rm .node-new/node.tar.gz
+    mv .node-new .node
+  fi
+  node_ok "$NODE" || { echo "Node.js does not run on this system."; exit 1; }
+fi
+NODE="$(readlink -f "$NODE")"
+export PATH="$(dirname "$NODE"):$PATH"
+
+# The web page comes prebuilt in dist/, so nothing is compiled here.
+echo "Installing packages"
+npm ci --omit=dev --no-audit --no-fund
 
 echo "Installing the root helper"
 sudo install -o root -g root -m 755 helper/ims-deploy-helper /usr/local/sbin/ims-deploy-helper
@@ -41,7 +62,7 @@ sudo install -o root -g root -m 644 "$tmp/unit" /etc/systemd/system/ims-deploy.s
 
 if [[ ! -s data/users.json ]]; then
   echo "Create the first user"
-  npm run --silent add-user
+  ./deploy/add-user.sh
 fi
 
 sudo systemctl daemon-reload

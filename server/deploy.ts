@@ -267,18 +267,18 @@ export class Deployer {
     for (const name of new Set(names)) {
       if (d.health.some((h) => h.name === name && h.ok)) continue // already fine, this is a retry
       this.log(d, 'restart', 'cmd', `systemctl restart ${name}`)
-      const { ok, info } = await this.sys.restartAndCheck(name, (l) => this.log(d, 'restart', 'out', l))
+      const { ok, accepted, info } = await this.sys.restartAndCheck(name, (l) => this.log(d, 'restart', 'out', l))
       const log = await this.sys.services.logs(name, 25)
       d.health = [...d.health.filter((h) => h.name !== name), { ...info, ok, log }]
       if (ok) this.log(d, 'restart', 'ok', `${name} is ${info.state} (${info.sub}), PID ${info.pid}`)
       else {
         failed.push(name)
-        this.log(d, 'restart', 'error', `${name} did not stay up: ${info.state} (${info.sub})`)
+        this.log(d, 'restart', 'error', accepted ? `${name} did not stay up: ${info.state} (${info.sub})` : `${name} could not be restarted. It is ${info.state} (${info.sub}).`)
         for (const l of log) this.log(d, 'restart', 'out', l)
       }
       this.changed()
     }
-    if (failed.length) throw new Error(`Not running properly: ${list(failed)}.`)
+    if (failed.length) throw new Error(`Could not restart properly: ${list(failed)}. The log shows why.`)
     step.notes.push(names.length === 1 ? 'nginx is running' : `${names.length} services running`)
   }
 

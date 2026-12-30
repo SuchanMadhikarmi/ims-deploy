@@ -1,7 +1,6 @@
 // Everything that touches the server: git through the helper, systemctl and journalctl.
 import { spawn } from 'node:child_process'
-import { readdir, access } from 'node:fs/promises'
-import { uptime } from 'node:os'
+import { access, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { RepoInfo, RepoKind, ServiceInfo } from '../shared/types.ts'
@@ -141,21 +140,29 @@ export class System {
   }
 
   /** Restarts a service, then makes sure it comes up and stays up. */
-  async restartAndCheck(name: string, onLine?: (line: string) => void): Promise<{ ok: boolean; info: ServiceInfo }> {
+  async restartAndCheck(name: string, onLine?: (line: string) => void): Promise<{ ok: boolean; accepted: boolean; info: ServiceInfo }> {
     const accepted = await this.services.restart(name, onLine)
     let info = await this.services.show(name)
-    if (!accepted) return { ok: false, info }
+    if (!accepted) return { ok: false, accepted, info }
     const deadline = Date.now() + this.timing.upWithin
     while (info.state !== 'active' && Date.now() < deadline) {
       await sleep(this.timing.poll)
       info = await this.services.show(name)
     }
-    if (info.state !== 'active') return { ok: false, info }
+    if (info.state !== 'active') return { ok: false, accepted, info }
     const { pid } = info
     await sleep(this.timing.staysUp)
     info = await this.services.show(name)
-    return { ok: info.state === 'active' && info.pid === pid, info }
+    return { ok: info.state === 'active' && info.pid === pid, accepted, info }
   }
+}
+
+/** Older systemd versions do not measure memory by default, so ask the kernel about the main process. */
+async function processMemory(pid: number): Promise<number | null> {
+  if (!pid) return null
+  const status = await readFile(`/proc/${pid}/status`, 'utf8').catch(() => '')
+  const kb = /^VmRSS:\s*(\d+) kB/m.exec(status)?.[1]
+  return kb ? Number(kb) * 1024 : null
 }
 
 class Systemd implements Services {
@@ -168,7 +175,9 @@ class Systemd implements Services {
     const props = 'LoadState,ActiveState,SubState,MainPID,ExecMainStartTimestampMonotonic,MemoryCurrent'
     const r = await run(['systemctl', 'show', name, `--property=${props}`, '--no-pager'])
     const p = Object.fromEntries(r.out.toString().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
-    const started = Number(p.ExecMainStartTimestampMonotonic) // microseconds since boot
+    // Microseconds on the monotonic clock, which hrtime reads too.
+    const started = Number(p.ExecMainStartTimestampMonotonic)
+    const now = Number(process.hrtime.bigint()) / 1000
     const pid = Number(p.MainPID) || 0
     return {
       name,
@@ -176,8 +185,8 @@ class Systemd implements Services {
       state: p.ActiveState || 'unknown',
       sub: p.SubState || 'unknown',
       pid,
-      since: pid && started ? Math.round(Date.now() - (uptime() * 1000 - started / 1000)) : null,
-      memory: /^\d{1,15}$/.test(p.MemoryCurrent ?? '') ? Number(p.MemoryCurrent) : null,
+      since: pid && started ? Math.round(Date.now() - (now - started) / 1000) : null,
+      memory: /^\d{1,15}$/.test(p.MemoryCurrent ?? '') ? Number(p.MemoryCurrent) : await processMemory(pid),
     }
   }
 

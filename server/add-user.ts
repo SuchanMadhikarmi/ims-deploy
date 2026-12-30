@@ -1,5 +1,5 @@
-// npm run add-user                 add a user or change a password
-// npm run add-user -- --remove x   remove a user
+// ./deploy/add-user.sh                 add a user or change a password
+// ./deploy/add-user.sh --remove NAME   remove a user
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
 import { hashPassword, isUsername } from './auth.ts'

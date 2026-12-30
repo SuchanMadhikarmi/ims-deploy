@@ -20,7 +20,7 @@ export function EnvironmentsPage() {
     setBusy(true)
     try {
       const r = await api<{ ok: boolean; info: ServiceInfo }>(`/services/${name}/restart`, 'POST')
-      setResult({ ok: r.ok, text: r.ok ? `${name} restarted and is running.` : `${name} did not stay up: ${r.info.state} (${r.info.sub}). Open its logs to see why.` })
+      setResult({ ok: r.ok, text: r.ok ? `${name} restarted and is running.` : `${name} did not restart properly. It is ${r.info.state} (${r.info.sub}). Open its logs to see why.` })
     } catch (e) {
       // Restarting nginx cuts the connection that carries this very answer.
       const cut = name === 'nginx' && (e as { status?: number }).status !== 409

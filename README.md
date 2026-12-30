@@ -21,7 +21,7 @@ Use the same Linux user that runs `updatedsmart.sh` today.
 
 1. Check that git works without asking for a password. If it asks, fix that first:
    `sudo -H git -C /var/www/html/WEBPOSREDIRECTFRONT fetch origin < /dev/null`
-2. Copy this folder to the server and run `./deploy/install.sh`. Run it again after every update.
+2. Clone this repository on the server and run `./deploy/install.sh`. To update later: `git pull && ./deploy/install.sh`. If the server has no recent Node.js, the installer puts a private copy in `.node/`. This works on Ubuntu 18.04 and newer.
 3. Copy `deploy/nginx-ims-deploy.conf` to `/etc/nginx/sites-available/ims-deploy`, set the name and certificate, link it into `sites-enabled`, then run `sudo nginx -t && sudo systemctl reload nginx`.
 4. Without https, set `COOKIE_SECURE=0` in `/etc/ims-deploy.conf` and restart. Do this only on a VPN or private network, because passwords then travel unencrypted.
 
@@ -38,8 +38,8 @@ Keep `updatedsmart.sh` until these pass. Do not use both at the same time: the s
 
 | Task | How |
 |---|---|
-| Add a user or change a password | `npm run add-user` |
-| Remove a user | `npm run add-user -- --remove NAME` |
+| Add a user or change a password | `./deploy/add-user.sh` |
+| Remove a user | `./deploy/add-user.sh --remove NAME` |
 | Add or change a site | Sites page |
 | See the app's own log | `sudo journalctl -u ims-deploy -n 50` |
 | Change folders or port | Edit `/etc/ims-deploy.conf`, then `sudo systemctl restart ims-deploy` |
@@ -67,4 +67,4 @@ If step 2 or 3 fails, the deployment waits for someone to choose Retry, Continue
 
 ## Development
 
-`npm test`, `npm run typecheck`, `npm run build`. The code is in `shared/` (parser and plan), `server/`, `helper/` (the root script) and `client/`.
+`npm test`, `npm run typecheck`, `npm run build`. The built page in `dist/` is committed, because the server does not build it: run `npm run build` before committing any change to `client/` or `shared/`. The code is in `shared/` (parser and plan), `server/`, `helper/` (the root script) and `client/`.

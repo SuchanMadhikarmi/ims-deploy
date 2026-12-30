@@ -42,8 +42,10 @@ export function createSandbox(root: string, folders?: string[]) {
   const work = { backend: join(root, 'work-backend'), frontend: join(root, 'work-frontend') }
   for (const kind of ['backend', 'frontend'] as const) {
     const origin = join(dirs.origin, `${kind}.git`)
-    git(root, 'init', '-q', '--bare', '-b', 'main', origin)
-    git(root, 'init', '-q', '-b', 'main', work[kind])
+    // symbolic-ref instead of "init -b", which old git versions do not have.
+    git(root, 'init', '-q', '--bare', origin)
+    git(root, 'init', '-q', work[kind])
+    for (const dir of [origin, work[kind]]) git(dir, 'symbolic-ref', 'HEAD', 'refs/heads/main')
     git(work[kind], 'remote', 'add', 'origin', origin)
     writeFileSync(join(work[kind], kind === 'backend' ? 'app.txt' : 'index.html'), kind === 'backend' ? 'v0\n' : page('v0'))
     git(work[kind], 'add', '-A')

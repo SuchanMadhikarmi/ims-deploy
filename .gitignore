@@ -1,5 +1,6 @@
 node_modules/
-dist/
+.node/
+.node-new/
 data/
 .demo/
 .claude/
