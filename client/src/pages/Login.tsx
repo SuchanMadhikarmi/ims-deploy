@@ -23,11 +23,11 @@ export function Login({ onDone }: { onDone: () => void }) {
   return (
     <main className="grid min-h-dvh place-items-center p-6">
       <form onSubmit={submit} className="w-full max-w-80 space-y-4">
-        <div className="mb-8 flex items-center gap-3"><Mark /><h1 className="text-lg">Sign in to IMS Deploy</h1></div>
+        <div className="mb-10"><Mark size={40} /><h1 className="display mt-6 text-[32px]">IMS Deploy</h1><p className="mt-2 text-base text-soft">Sign in to release to your servers.</p></div>
         <Field label="Username" autoComplete="username" autoCapitalize="none" autoFocus required value={username} onChange={(e) => setUsername(e.target.value)} />
         <Field label="Password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         {error && <Notice tone="bad">{error}</Notice>}
-        <Button type="submit" kind="primary" className="w-full" disabled={busy}>{busy ? 'Signing in' : 'Sign in'}</Button>
+        <Button type="submit" kind="primary" large className="w-full" disabled={busy}>{busy ? 'Signing in' : 'Sign in'}</Button>
         <p className="text-xs text-muted">No account? Ask whoever manages the server to add you.</p>
       </form>
     </main>

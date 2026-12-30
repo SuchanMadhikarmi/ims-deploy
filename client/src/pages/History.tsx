@@ -4,10 +4,11 @@ import type { Deployment, LogLine, Status } from '../../../shared/types.ts'
 import { useApi } from '../api.ts'
 import { useAppState } from '../app-state.ts'
 import { LogView } from '../components/LogView.tsx'
-import { Button, Modal, Mono, Notice, PageTitle, Panel, Pill, Segmented } from '../components/ui.tsx'
-import { dateTime, duration, refName, sha, STATUS } from '../format.ts'
+import { Button, Dot, Modal, Mono, Notice, PageTitle, Panel, Pill, Segmented } from '../components/ui.tsx'
+import { dateTime, dayName, duration, refName, sha, STATUS, timeOfDay, version } from '../format.ts'
 import { Steps } from './Live.tsx'
 
+const TONE = { ok: 'text-ok', warn: 'text-warn', bad: 'text-bad', run: 'text-run', muted: 'text-soft' }
 const FILTERS = [['all', 'All'], ['success', 'Succeeded'], ['problem', 'With problems']] as const
 
 export function HistoryPage() {
@@ -28,53 +29,50 @@ export function HistoryPage() {
       return words.every((w) => text.includes(w))
     })
   }, [data, filter, search])
+  const days = useMemo(() => [...Map.groupBy(rows.slice(0, limit), (d) => dayName(d.createdAt))], [rows, limit])
 
   return (
     <>
       <PageTitle title="History">
-        <input value={search} onChange={(e) => (setSearch(e.target.value), setLimit(50))} aria-label="Search history" placeholder="Search site, version or person" className="h-9 w-64 rounded-md border border-line-strong bg-canvas px-3 text-[13px]" />
+        <input value={search} onChange={(e) => (setSearch(e.target.value), setLimit(50))} aria-label="Search history" placeholder="Search site, version or person" className="h-9 w-64 rounded-lg bg-raised px-3.5 text-[13px]" />
         <Segmented label="Filter by result" value={filter} options={FILTERS} onChange={setFilter} />
       </PageTitle>
       {error && <div className="mb-4"><Notice tone="bad">{error}</Notice></div>}
-      <Panel className="overflow-x-auto">
-        <table className="w-full text-left text-[13px]">
-          <thead className="text-muted">
-            <tr className="[&>th]:px-4 [&>th]:py-2.5 [&>th]:font-normal"><th>#</th><th>Result</th><th>Site</th><th>Versions</th><th>By</th><th>Duration</th><th>Started</th></tr>
-          </thead>
-          <tbody>
-            {rows.slice(0, limit).map((d) => (
-              <tr key={d.id} onClick={() => setOpen(d.id)} className="cursor-pointer border-t align-top transition-colors hover:bg-raised [&>td]:px-4 [&>td]:py-3">
-                <td className="tabular-nums"><button type="button" className="underline-offset-4 hover:underline" aria-label={`Open deployment ${d.id}`}>{d.id}</button></td>
-                <td><Pill tone={STATUS[d.status].tone} dot live={d.status === 'running'}>{STATUS[d.status].label}</Pill></td>
-                <td><Mono className="whitespace-nowrap">{d.plan.domain ?? targets(d)[0]?.folder}</Mono></td>
-                <td><Versions d={d} /></td>
-                <td className="whitespace-nowrap">{d.user}<span className="block text-xs text-muted">{d.mode === 'smart' ? 'Smart paste' : 'Manual'}</span></td>
-                <td className="tabular-nums">{d.endedAt ? duration(d.endedAt - d.createdAt) : ''}</td>
-                <td className="whitespace-nowrap tabular-nums">{dateTime(d.createdAt)}</td>
-              </tr>
+      {days.map(([day, list]) => (
+        <section key={day} className="mb-8">
+          <h2 className="mb-3 text-[15px]">{day}</h2>
+          <Panel className="overflow-hidden">
+            {list.map((d) => (
+              <button
+                key={d.id} type="button" onClick={() => setOpen(d.id)} aria-label={`Open deployment ${d.id}, ${STATUS[d.status].label}`}
+                className="grid w-full grid-cols-[1fr_auto] items-center gap-x-6 gap-y-3 border-line px-5 py-4 text-left transition-colors not-first:border-t hover:bg-raised md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_96px]"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{d.plan.domain ?? targets(d)[0]?.folder}</span>
+                  <span className="mt-0.5 flex items-center gap-2 text-[13px]"><Dot tone={STATUS[d.status].tone} live={d.status === 'running'} /><span className={d.status === 'success' ? 'text-soft' : TONE[STATUS[d.status].tone]}>{STATUS[d.status].label}</span><span className="text-muted">#{d.id} by {d.user}</span></span>
+                </span>
+                {(['frontend', 'backend'] as const).map((k) => {
+                  const t = d.plan[k]
+                  return (
+                    <span key={k} className="min-w-0 max-md:order-last max-md:col-span-2">
+                      {t && <><span className="display block truncate text-lg tabular-nums">{version(t.tag) ?? t.tag ?? 'Latest'}</span><span className="block truncate text-xs text-muted">{k === 'frontend' ? 'Frontend' : 'Backend'} <Mono className="text-xs">{t.branch}</Mono></span></>}
+                    </span>
+                  )
+                })}
+                <span className="text-right text-[13px] tabular-nums"><span className="block">{timeOfDay(d.createdAt)}</span><span className="block text-muted">{d.endedAt ? duration(d.endedAt - d.createdAt) : 'Now'}</span></span>
+              </button>
             ))}
-          </tbody>
-        </table>
-        {!rows.length && <p className="border-t px-4 py-8 text-center text-[13px] text-soft">{!data ? 'Loading' : data.length ? 'No deployments match.' : <>No deployments yet. <Link href="/" className="text-ink underline underline-offset-4">Start the first one</Link></>}</p>}
-        {rows.length > limit && <div className="border-t p-3 text-center"><Button small onClick={() => setLimit(limit + 50)}>Show 50 more</Button></div>}
-      </Panel>
+          </Panel>
+        </section>
+      ))}
+      {!rows.length && <p className="py-16 text-center text-soft">{!data ? 'Loading' : data.length ? 'No deployments match.' : <>No deployments yet. <Link href="/" className="text-ink underline underline-offset-4">Start the first one</Link></>}</p>}
+      {rows.length > limit && <div className="text-center"><Button onClick={() => setLimit(limit + 50)}>Show 50 more</Button></div>}
       <Details id={open} onClose={() => setOpen(null)} />
     </>
   )
 }
 
 const targets = (d: Deployment) => [d.plan.backend, d.plan.lb, d.plan.frontend].filter((t) => t !== null)
-
-function Versions({ d }: { d: Deployment }) {
-  return (
-    <div className="space-y-1">
-      {(['backend', 'frontend'] as const).map((k) => {
-        const t = d.plan[k]
-        return t && <div key={k} className="flex gap-2 whitespace-nowrap"><span className="w-14 text-muted">{k === 'backend' ? 'Backend' : 'Frontend'}</span><Mono className="text-xs leading-5">{t.tag ?? t.branch}</Mono></div>
-      })}
-    </div>
-  )
-}
 
 function Details({ id, onClose }: { id: number | null; onClose: () => void }) {
   const { data, error } = useApi<{ deployment: Deployment; log: LogLine[] }>(id ? `/deployments/${id}` : null)
@@ -85,8 +83,8 @@ function Details({ id, onClose }: { id: number | null; onClose: () => void }) {
       side open={id !== null} onClose={onClose} title={`Deployment #${id ?? ''}`}
       description={d && `${d.user}, ${dateTime(d.createdAt)}`}
       footer={d && <>
-        <Link href={`/deployments/${d.id}`} className="inline-flex h-9 items-center rounded-md border border-line-strong px-3.5 transition-colors hover:bg-raised">Open full page</Link>
-        <Link href={`/?from=${d.id}`} className="inline-flex h-9 items-center rounded-md bg-cta px-3.5 font-medium text-cta-ink transition-colors hover:bg-cta-hover">Redeploy this version</Link>
+        <Link href={`/deployments/${d.id}`} className="inline-flex h-10 items-center rounded-lg bg-raised px-5 transition-colors hover:bg-thumb">Open full page</Link>
+        <Link href={`/?from=${d.id}`} className="inline-flex h-10 items-center rounded-lg bg-cta px-5 font-medium text-cta-ink transition-colors hover:bg-cta-hover">Redeploy this version</Link>
       </>}
     >
       {error && <Notice tone="bad">{error}</Notice>}

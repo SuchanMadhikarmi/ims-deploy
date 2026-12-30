@@ -1,5 +1,5 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/inter';
+@import '@fontsource-variable/inter/opsz.css';
 @import '@fontsource-variable/jetbrains-mono';
 
 @theme {
@@ -10,6 +10,7 @@
   --color-rail: var(--rail);
   --color-panel: var(--panel);
   --color-raised: var(--raised);
+  --color-thumb: var(--thumb);
   --color-well: var(--well);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
@@ -31,7 +32,7 @@
 
 :root {
   color-scheme: dark;
-  --canvas: #09090b; --rail: #0e0f12; --panel: #131418; --raised: #1a1c22; --well: #070709;
+  --canvas: #09090b; --rail: #0e0f12; --panel: #131418; --raised: #1a1c22; --thumb: #2b2e36; --well: #070709;
   --line: rgb(255 255 255 / 0.07); --line-strong: rgb(255 255 255 / 0.14);
   --ink: #f4f4f5; --soft: #a1a1aa; --muted: #83838c;
   --cta: #fafafa; --cta-hover: #e4e4e7; --cta-ink: #09090b;
@@ -39,11 +40,11 @@
 }
 :root[data-theme='light'] {
   color-scheme: light;
-  --canvas: #fafafa; --rail: #f4f4f5; --panel: #ffffff; --raised: #f1f1f3; --well: #fcfcfd;
+  --canvas: #fafafa; --rail: #f4f4f5; --panel: #ffffff; --raised: #ececef; --thumb: #ffffff; --well: #fcfcfd;
   --line: rgb(9 9 11 / 0.09); --line-strong: rgb(9 9 11 / 0.2);
-  --ink: #18181b; --soft: #52525b; --muted: #6b6b74;
+  --ink: #18181b; --soft: #52525b; --muted: #62626b;
   --cta: #18181b; --cta-hover: #3f3f46; --cta-ink: #fafafa;
-  --ok: #15803d; --warn: #b45309; --bad: #dc2626; --run: #0369a1;
+  --ok: #146c34; --warn: #994407; --bad: #c21d1d; --run: #0369a1;
 }
 
 @layer base {
@@ -56,11 +57,28 @@
     -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3 { letter-spacing: -0.02em; font-weight: 600; }
+  button { touch-action: manipulation; }
   button:not(:disabled), [role='option'] { cursor: pointer; }
   :focus-visible { outline: 1px solid var(--color-focus); outline-offset: 1px; }
   ::placeholder { color: var(--muted); opacity: 1; }
   .font-mono { font-feature-settings: 'calt' 0; }
 }
+
+/* Large type: Inter's display cut, set tight. */
+@utility display {
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+}
+
+/* A connector draws itself once, then a short dash travels along it while work is in progress. */
+.wire { fill: none; stroke: var(--line-strong); stroke-width: 1.5; animation: draw 700ms var(--ease-out) backwards; transition: stroke 400ms; }
+.wire-live { fill: none; stroke: var(--run); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 0.18 0.82; animation: travel 1.3s linear infinite; }
+/* The dash exists only while drawing. Left in place, it breaks the line when the layout resizes. */
+@keyframes draw { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
+@keyframes travel { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@keyframes settle { from { opacity: 0; transform: translateY(6px); } }
 
 @keyframes pulse-dot { 50% { opacity: 0.35; } }
 @keyframes appear { from { opacity: 0; } }

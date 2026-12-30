@@ -1,11 +1,13 @@
 import { ClipboardPaste, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearch } from 'wouter'
-import type { Deployment, ManualInput, Plan, RepoInfo, RepoKind, Scope, ServiceInfo, Site } from '../../../shared/types.ts'
+import type { Deployment, Environment, ManualInput, Plan, RepoInfo, RepoKind, Scope, ServiceInfo, Site } from '../../../shared/types.ts'
 import { buildManualPlan, buildSmartPlan, needsIndexFix, siteForBackend, withServiceSuffix, type SmartResult } from '../../../shared/plan.ts'
 import { api, useApi } from '../api.ts'
 import { useAppState } from '../app-state.ts'
-import { PlanView } from '../components/PlanView.tsx'
+import { liveIn, planParts } from '../components/parts.ts'
+import { Schematic, type Part } from '../components/Schematic.tsx'
+import { SiteTile } from '../components/SiteTile.tsx'
 import { Button, Combobox, cx, Dot, IconButton, Modal, Mono, Notice, PageTitle, Panel, Pill, Segmented, Switch, type Option } from '../components/ui.tsx'
 import { ago, refName, sha } from '../format.ts'
 
@@ -28,6 +30,7 @@ export function DeployPage() {
   const from = query.get('from')
   const siteParam = query.get('site')
   const { data: sites, error: sitesError } = useApi<Site[]>('/sites')
+  const { data: envs, error: envsError, reload: reloadEnvs } = useApi<Environment[]>('/environments')
   const [mode, setMode] = useState<'smart' | 'manual'>(from || siteParam ? 'manual' : 'smart')
   const [scope, setScope] = useState<Scope>('both')
   const [message, setMessage] = useState('')
@@ -77,6 +80,12 @@ export function DeployPage() {
   const started = mode === 'manual' || message.trim() !== ''
   const canReview = !!plan && !state.active
 
+  // Versions change when someone else's deployment ends.
+  const busyElsewhere = !!state.active
+  useEffect(() => {
+    if (!busyElsewhere) void reloadEnvs()
+  }, [busyElsewhere, reloadEnvs])
+
   const latest = useRef({ canReview, review })
   latest.current = { canReview, review }
   useEffect(() => {
@@ -106,64 +115,103 @@ export function DeployPage() {
     }
   }
 
+  const parts = plan ? planParts(plan, (_key, folder) => liveIn(envs, folder)) : []
   return (
     <>
       <PageTitle title="Deploy">
+        <Segmented label="What to deploy" value={scope} options={SCOPES} onChange={setScope} />
         <Segmented label="How to deploy" value={mode} options={[['smart', 'Smart paste'], ['manual', 'Manual']]} onChange={setMode} />
       </PageTitle>
       {(sitesError || prefillError) && <div className="mb-4"><Notice tone="bad">{sitesError ?? prefillError}</Notice></div>}
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,55fr)_minmax(0,45fr)]">
-        <div className="space-y-5">
-          <Segmented label="What to deploy" value={scope} options={SCOPES} onChange={setScope} />
+      <div className="grid items-start gap-6 xl:grid-cols-[400px_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-5">
           {mode === 'smart'
             ? <SmartForm message={message} onChange={(m) => (setMessage(m), setSiteId(null))} result={smart} scope={scope} demo={state.demo} />
             : <ManualForm form={form} setForm={setForm} scope={scope} sites={sites ?? []} synced={synced} setSynced={setSynced} />}
         </div>
 
-        <Panel className="lg:sticky lg:top-8">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4">
-            <h2 className="text-[15px]">What will happen</h2>
-            {plan?.domain && <Mono className="text-soft">{plan.domain}</Mono>}
-          </header>
-          <div className="space-y-5 px-6 py-5">
-            {mode === 'smart' && smart?.site && smart.candidates.length > 1 && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[13px] text-soft">Profile</span>
+        {!started ? <LiveNow envs={envs} error={envsError} /> : (
+          <Panel className="flex min-w-0 flex-col xl:sticky xl:top-8 xl:min-h-[560px]">
+            <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-6 pt-6 pb-5">
+              <div className="min-w-0">
+                <h2 className="display text-[22px] break-words sm:text-[26px]">{plan ? (plan.domain ?? 'This server') : 'Not ready yet'}</h2>
+                <p className="mt-1.5 text-soft">{plan ? describe(plan) : 'This is what is still missing.'}</p>
+              </div>
+              {mode === 'smart' && smart?.site && smart.candidates.length > 1 && (
                 <Segmented label="Site profile" value={smart.site.id} options={smart.candidates.map((s) => [s.id, s.match || 'default'] as const)} onChange={setSiteId} />
-              </div>
-            )}
-            {mode === 'smart' && smart?.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
-            {plan ? <PlanView plan={plan} /> : (
-              <div className="min-h-40 text-[13px] text-soft">
-                {started && result?.errors.length
-                  ? <ul className="space-y-2">{result.errors.map((e) => <li key={e} className="flex items-baseline gap-2.5"><span className="-translate-y-0.5"><Dot tone={mode === 'smart' ? 'bad' : 'muted'} /></span>{e}</li>)}</ul>
-                  : <p>Paste a release message to see the folders, versions and services it affects.</p>}
-              </div>
-            )}
-          </div>
-          <footer className="flex items-center justify-between gap-3 border-t px-6 py-4">
-            <span className="text-xs text-muted">{state.active ? 'Locked while a deployment is running' : <span className="max-sm:hidden">Ctrl or ⌘ + Enter</span>}</span>
-            <Button kind="primary" disabled={!canReview} onClick={() => (setError(''), setReview(true))}>Review and deploy</Button>
-          </footer>
-        </Panel>
+              )}
+            </header>
+            <div className="flex-1 space-y-4 px-6 pb-6">
+              {mode === 'smart' && smart?.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
+              {plan
+                ? <Schematic key={plan.services.join()} proxy={{ tone: 'muted', text: 'will restart' }} parts={parts} />
+                : <ul className="space-y-3 border-t pt-5">{result?.errors.map((e) => <li key={e} className="flex items-baseline gap-3"><span className="-translate-y-0.5"><Dot tone={mode === 'smart' ? 'bad' : 'muted'} /></span>{e}</li>)}</ul>}
+            </div>
+            <footer className="flex items-center justify-between gap-4 border-t px-6 py-4">
+              <span className="text-[13px] text-muted">{state.active ? 'Locked while a deployment is running' : <span className="max-sm:hidden">Ctrl or ⌘ + Enter</span>}</span>
+              <Button kind="primary" large disabled={!canReview} onClick={() => (setError(''), setReview(true))}>Review and deploy</Button>
+            </footer>
+          </Panel>
+        )}
       </div>
 
       <Modal
         wide open={review && !!plan} onClose={() => !busy && setReview(false)}
-        title={<>Deploy to {plan?.domain ? <Mono className="text-[15px]">{plan.domain}</Mono> : 'this server'}?</>}
-        description="This changes the live site. Check the folders and versions first."
+        title={plan?.domain ? `Deploy to ${plan.domain}?` : 'Deploy to this server?'}
+        description="This changes the live site."
         footer={<>
-          <Button onClick={() => setReview(false)} disabled={busy}>Cancel</Button>
-          <Button kind="primary" onClick={() => plan && deploy(plan)} disabled={busy || !canReview}>{busy ? 'Starting' : 'Deploy now'}</Button>
+          <Button large onClick={() => setReview(false)} disabled={busy}>Cancel</Button>
+          <Button large kind="primary" onClick={() => plan && deploy(plan)} disabled={busy || !canReview}>{busy ? 'Starting' : 'Deploy now'}</Button>
         </>}
       >
-        {plan && <PlanView plan={plan} />}
+        {plan && <PlanTable parts={parts} plan={plan} />}
         {plan?.frontend?.fixIndex && (
-          <p className="mt-4 text-[13px] text-soft">This server's <Mono>&lt;base href&gt;</Mono> is kept. If anything fails, the current <Mono>index.html</Mono> is put back.</p>
+          <p className="mt-4 text-[13px] text-soft">This server's base href is kept. If the frontend update fails, the previous version is put back.</p>
         )}
         {error && <div className="mt-4"><Notice tone="bad">{error}</Notice></div>}
       </Modal>
     </>
+  )
+}
+
+function describe(plan: Plan): string {
+  const names = [plan.frontend && 'the frontend', plan.backend && 'the backend', plan.lb && 'its load-balance copy'].filter((n) => !!n)
+  const text = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]!
+  return `Updates ${text}, then restarts ${plan.services.length === 1 ? 'nginx' : `${plan.services.length} services`}.`
+}
+
+/** The last look before going live: every folder with its exact refs, nothing shortened. */
+function PlanTable({ parts, plan }: { parts: Part[]; plan: Plan }) {
+  return (
+    <div className="border-t">
+      {parts.map((p) => (
+        <div key={p.key} className="grid gap-x-6 gap-y-1 border-b py-3.5 sm:grid-cols-[210px_1fr]">
+          <div><p className="font-medium">{p.title}</p><Mono className="text-xs text-muted">{p.folder}</Mono></div>
+          <dl className="grid grid-cols-[52px_1fr] items-baseline gap-x-3 gap-y-1 text-[13px]">
+            <dt className="text-muted">Now</dt><dd className="text-soft">{p.now ? <Mono>{refName(p.now)}</Mono> : 'Unknown'}</dd>
+            <dt className="text-muted">Branch</dt><dd><Mono>{p.next!.branch}</Mono></dd>
+            <dt className="text-muted">Tag</dt><dd>{p.next!.tag ? <Mono>{p.next!.tag}</Mono> : <span className="text-soft">None, uses the latest commit</span>}</dd>
+          </dl>
+        </div>
+      ))}
+      <div className="grid gap-x-6 gap-y-1 py-3.5 sm:grid-cols-[210px_1fr]"><p className="font-medium">Restarts</p><Mono className="break-words! leading-6">{plan.services.join(', ')}</Mono></div>
+    </div>
+  )
+}
+
+/** Before a message is pasted, the space shows what is running. Choosing a site starts a manual deployment. */
+function LiveNow({ envs, error }: { envs: Environment[] | undefined; error?: string }) {
+  const [, navigate] = useLocation()
+  return (
+    <section className="min-w-0">
+      <h2 className="display text-[26px]">Live now</h2>
+      <p className="mt-1.5 mb-6 text-soft">Paste a release message, or choose a site to deploy it by hand.</p>
+      {error && <Notice tone="bad">{error}</Notice>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {envs?.map((e) => <SiteTile key={e.site.id} e={e} onClick={() => navigate(`/?site=${e.site.id}`)} />)}
+        {!envs && !error && [0, 1, 2, 3].map((i) => <div key={i} className="h-[190px] rounded-2xl bg-panel ring-1 ring-line ring-inset" />)}
+      </div>
+    </section>
   )
 }
 
@@ -179,8 +227,8 @@ function SmartForm({ message, onChange, result, scope, demo }: { message: string
   ] as const
   return (
     <>
-      <div className="overflow-hidden rounded-xl border border-line-strong bg-panel focus-within:border-muted">
-        <div className="flex items-center justify-between px-4 pt-3 pb-1">
+      <div className="overflow-hidden rounded-2xl bg-panel ring-1 ring-line-strong transition-shadow ring-inset focus-within:ring-muted">
+        <div className="flex items-center justify-between py-3 pr-3 pl-5">
           <label htmlFor="message" className="text-[13px] text-soft">Release message</label>
           <div className="flex gap-1">
             {message && <Button small kind="quiet" onClick={() => onChange('')}>Clear</Button>}
@@ -188,7 +236,7 @@ function SmartForm({ message, onChange, result, scope, demo }: { message: string
           </div>
         </div>
         {/* The coloured text sits exactly behind a textarea whose own text is transparent. */}
-        <div className="grid font-mono text-sm leading-6 *:col-start-1 *:row-start-1 *:min-h-56 *:px-4 *:py-3 *:break-words *:whitespace-pre-wrap">
+        <div className="grid font-mono text-[13px] leading-6 *:col-start-1 *:row-start-1 *:min-h-64 *:px-5 *:pt-1 *:pb-5 *:break-words *:whitespace-pre-wrap">
           <div aria-hidden><Highlighted text={message} domain={p?.domainKnown ? p.domain : null} />{'\n'}</div>
           <textarea
             id="message" value={message} onChange={(e) => onChange(e.target.value)} autoFocus spellCheck={false}
@@ -197,7 +245,7 @@ function SmartForm({ message, onChange, result, scope, demo }: { message: string
           />
         </div>
       </div>
-      <dl className="grid gap-x-3 gap-y-2 text-[13px] sm:grid-cols-[80px_1fr]">
+      <dl className="grid gap-x-3 gap-y-2.5 px-1 text-[13px] sm:grid-cols-[88px_1fr]">
         {found.map(([name, value, ok, needed]) => (
           <div key={name} className="contents">
             <dt className="flex items-center gap-2 text-soft"><Dot tone={!needed || !text ? 'muted' : ok ? 'ok' : 'bad'} />{name}</dt>
@@ -270,7 +318,7 @@ function ManualForm({ form, setForm, scope, sites, synced, setSynced }: {
       {servicesError && <Notice tone="bad">{servicesError}</Notice>}
       {scope !== 'frontend' && (
         <Panel className="space-y-4 p-5">
-          <h2 className="text-[15px]">Backend</h2>
+          <h2 className="display text-lg">Backend</h2>
           <FolderPicker kind="backend" value={form.backend.folder} onChange={pickBackend} />
           <RefPickers kind="backend" target={form.backend} onChange={part('backend')} />
           {servicePicker(form.backend.service, (service) => part('backend')({ service }))}
@@ -291,7 +339,7 @@ function ManualForm({ form, setForm, scope, sites, synced, setSynced }: {
       )}
       {scope !== 'backend' && (
         <Panel className="space-y-4 p-5">
-          <h2 className="text-[15px]">Frontend</h2>
+          <h2 className="display text-lg">Frontend</h2>
           <FolderPicker kind="frontend" value={form.frontend.folder} onChange={(folder) => part('frontend')({ folder, branch: '', tag: null })} />
           <RefPickers kind="frontend" target={form.frontend} onChange={part('frontend')} />
           {needsIndexFix(sites, form.frontend.folder) && <Notice tone="warn">This folder keeps its own base href. It is saved before the update and written back afterwards.</Notice>}
@@ -321,7 +369,7 @@ function RefPickers({ kind, target, onChange }: { kind: RepoKind; target: { fold
   ]
   return (
     <>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:max-xl:grid-cols-2">
         <Combobox
           label="Branch" placeholder="Choose a branch" custom disabled={!folder} loading={loading} value={branch}
           options={(data?.branches ?? []).map((value) => ({ value, detail: value === data?.info.branch && <Pill tone="muted">Current</Pill> }))}

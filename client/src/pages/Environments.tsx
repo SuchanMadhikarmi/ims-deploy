@@ -1,16 +1,20 @@
 import { FileText, RefreshCw, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'wouter'
-import type { Environment, RepoInfo, ServiceInfo } from '../../../shared/types.ts'
+import type { Environment, ServiceInfo } from '../../../shared/types.ts'
 import { api, useApi } from '../api.ts'
 import { useAppState } from '../app-state.ts'
+import { serviceLine } from '../components/parts.ts'
+import { Schematic, type Part } from '../components/Schematic.tsx'
 import { ServiceLogs } from '../components/ServiceLogs.tsx'
-import { Button, Dot, IconButton, Modal, Mono, Notice, PageTitle, Panel, Pill } from '../components/ui.tsx'
-import { ago, refName, sha } from '../format.ts'
+import { SiteTile } from '../components/SiteTile.tsx'
+import { Button, IconButton, Modal, Mono, Notice, PageTitle } from '../components/ui.tsx'
+import { ago } from '../format.ts'
 
 export function EnvironmentsPage() {
   const { state, reload: reloadState } = useAppState()
   const { data, error, loading, reload } = useApi<Environment[]>('/environments', 30_000)
+  const [selected, setSelected] = useState<string | null>(null)
   const [logs, setLogs] = useState<string | null>(null)
   const [restart, setRestart] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -31,44 +35,64 @@ export function EnvironmentsPage() {
     void reload()
     reloadState()
   }
-  const service = (s: ServiceInfo) => (
-    <ServiceRow key={s.name} s={s} locked={!!state.active} onLogs={() => setLogs(s.name)} onRestart={() => (setResult(null), setRestart(s.name))} />
+  const e = data?.find((x) => x.site.id === selected) ?? data?.[0]
+  const controls = (s: ServiceInfo | null) => s && (
+    <>
+      <IconButton label={`Logs of ${s.name}`} onClick={() => setLogs(s.name)}><FileText size={16} strokeWidth={1.5} /></IconButton>
+      <IconButton label={`Restart ${s.name}`} disabled={!!state.active || !s.exists} onClick={() => (setResult(null), setRestart(s.name))}><RotateCw size={16} strokeWidth={1.5} /></IconButton>
+    </>
   )
+  const parts = (e: Environment): Part[] => {
+    const drift = e.backend && e.lb && e.backend.sha !== e.lb.sha
+    const list: Part[] = [
+      {
+        key: 'frontend', title: 'Frontend', folder: e.site.frontendFolder, now: e.frontend,
+        detail: e.site.fixIndex && <p className="mt-2 text-xs text-soft">Base href {e.baseHref ? <Mono className="text-xs text-ink">{e.baseHref}</Mono> : <span className="text-bad">not found in index.html</span>}</p>,
+      },
+      { key: 'backend', title: 'Backend', folder: e.site.backendFolder, now: e.backend, service: e.backendService ? serviceLine(e.backendService) : undefined, actions: controls(e.backendService) },
+    ]
+    if (e.site.lbFolder) list.push({
+      key: 'lb', title: 'Load-balance copy', folder: e.site.lbFolder, now: e.lb, service: e.lbService ? serviceLine(e.lbService) : undefined, actions: controls(e.lbService),
+      remark: drift ? { tone: 'warn', text: 'Different version from the backend' } : undefined,
+    })
+    return list.map((p) => ({ ...p, state: !p.now || p.service?.tone === 'bad' ? 'failed' : 'idle' }))
+  }
+  const up = state.nginx === 'active'
   return (
     <>
       <PageTitle title="Environments">
-        <Button onClick={() => setLogs('nginx')}>nginx logs</Button>
-        <Button onClick={() => (setResult(null), setRestart('nginx'))} disabled={!!state.active}>Restart nginx</Button>
         <Button onClick={reload} disabled={loading}><RefreshCw size={15} strokeWidth={1.5} className={loading ? 'animate-spin' : ''} />Refresh</Button>
       </PageTitle>
-      <div className="space-y-4">
-        {result && <Notice tone={result.ok ? 'ok' : 'bad'}>{result.text}</Notice>}
-        {error && <Notice tone="bad">{error}</Notice>}
-        {!data && !error && <p className="text-soft">Loading</p>}
-        {data?.map((e) => {
-          const drift = e.backend && e.lb && e.backend.sha !== e.lb.sha
-          return (
-            <Panel key={e.site.id}>
-              <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-5 py-3">
-                <h2><Mono className="text-sm">{e.site.domain}</Mono></h2>
-                <Pill tone="muted">{e.site.match || 'default'}</Pill>
-                {drift && <Pill tone="warn" dot>Load-balance copy is on a different version</Pill>}
-                <Link href={`/?site=${e.site.id}`} className="ml-auto inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] transition-colors hover:bg-raised">Deploy</Link>
-              </header>
-              <div className="grid gap-x-8 gap-y-6 p-5 md:grid-cols-2 xl:grid-cols-3">
-                <Repo name="Backend" folder={e.site.backendFolder} info={e.backend}>{e.backendService && service(e.backendService)}</Repo>
-                {e.site.lbFolder && <Repo name="Load-balance copy" folder={e.site.lbFolder} info={e.lb} warn={!!drift}>{e.lbService && service(e.lbService)}</Repo>}
-                <Repo name="Frontend" folder={e.site.frontendFolder} info={e.frontend}>
-                  {e.site.fixIndex && <p className="text-[13px] text-soft">base href {e.baseHref ? <Mono className="text-ink">{e.baseHref}</Mono> : <span className="text-bad">not found in index.html</span>}</p>}
-                </Repo>
-              </div>
-            </Panel>
-          )
-        })}
+      {result && <div className="mb-4"><Notice tone={result.ok ? 'ok' : 'bad'}>{result.text}</Notice></div>}
+      {error && <div className="mb-4"><Notice tone="bad">{error}</Notice></div>}
+      {!data && !error && <p className="text-soft">Loading</p>}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {data?.map((x) => <SiteTile key={x.site.id} e={x} selected={x === e} onClick={() => setSelected(x.site.id)} />)}
       </div>
+      {e && (
+        <section className="mt-10">
+          <header className="mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+            <div className="min-w-0">
+              <h2 className="display text-[22px] break-words sm:text-[26px]">{e.site.domain}</h2>
+              <p className="mt-1.5 text-soft">{e.site.match ? `Used for branches containing "${e.site.match}"` : 'Default profile'}. Last commit {ago(Math.max(e.backend?.time ?? 0, e.frontend?.time ?? 0))}.</p>
+            </div>
+            <Link href={`/?site=${e.site.id}`} className="inline-flex h-10 items-center rounded-lg bg-cta px-5 font-medium text-cta-ink transition-[background-color,transform] hover:bg-cta-hover active:scale-[0.98]">Deploy this site</Link>
+          </header>
+          <Schematic
+            key={e.site.id} parts={parts(e)}
+            proxy={{
+              tone: up ? 'ok' : 'bad', text: up ? 'running' : state.nginx,
+              actions: <>
+                <IconButton label="Logs of nginx" onClick={() => setLogs('nginx')}><FileText size={16} strokeWidth={1.5} /></IconButton>
+                <IconButton label="Restart nginx" disabled={!!state.active} onClick={() => (setResult(null), setRestart('nginx'))}><RotateCw size={16} strokeWidth={1.5} /></IconButton>
+              </>,
+            }}
+          />
+        </section>
+      )}
       <ServiceLogs name={logs} onClose={() => setLogs(null)} />
       <Modal
-        open={!!restart} onClose={() => !busy && setRestart(null)} title={<>Restart <Mono className="text-[15px]">{restart}</Mono>?</>}
+        open={!!restart} onClose={() => !busy && setRestart(null)} title={`Restart ${restart}?`}
         description={restart === 'nginx' ? 'Every site on this server is briefly unavailable. The configuration is tested first.' : 'The site is unavailable until the service is back up.'}
         footer={<>
           <Button onClick={() => setRestart(null)} disabled={busy}>Cancel</Button>
@@ -76,34 +100,5 @@ export function EnvironmentsPage() {
         </>}
       />
     </>
-  )
-}
-
-function Repo({ name, folder, info, warn, children }: { name: string; folder: string; info: RepoInfo | null; warn?: boolean; children?: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <div className="mb-2.5 flex flex-wrap items-baseline gap-x-2.5"><h3 className="text-[13px] font-medium">{name}</h3><Mono className="text-xs text-muted">{folder}</Mono></div>
-      {info ? (
-        <>
-          <Mono className={warn ? 'text-warn' : ''} title={info.tags.join(', ')}>{refName(info)}</Mono>
-          <p className="mt-1 text-[13px] text-soft"><Mono className="text-xs">{sha(info)}</Mono> <span className="break-words">{info.subject}</span> <span className="whitespace-nowrap text-muted">{ago(info.time)}</span></p>
-        </>
-      ) : <p className="text-[13px] text-bad">Folder not found or not a git repository.</p>}
-      <div className="mt-3">{children}</div>
-    </div>
-  )
-}
-
-function ServiceRow({ s, locked, onLogs, onRestart }: { s: ServiceInfo; locked: boolean; onLogs: () => void; onRestart: () => void }) {
-  return (
-    <div className="flex items-center gap-2 rounded-lg border py-1 pr-1 pl-3">
-      <Dot tone={s.state === 'active' ? 'ok' : 'bad'} />
-      <div className="min-w-0 flex-1 py-0.5">
-        <Mono className="block text-xs">{s.name}</Mono>
-        <span className="text-xs text-muted">{s.exists ? `${s.state} (${s.sub})` : 'Service does not exist'}</span>
-      </div>
-      <IconButton label={`Logs of ${s.name}`} onClick={onLogs}><FileText size={15} strokeWidth={1.5} /></IconButton>
-      <IconButton label={`Restart ${s.name}`} onClick={onRestart} disabled={locked || !s.exists}><RotateCw size={15} strokeWidth={1.5} /></IconButton>
-    </div>
   )
 }

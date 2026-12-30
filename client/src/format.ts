@@ -21,6 +21,13 @@ export function ago(t: number): string {
 
 export const dateTime = (t: number) =>
   new Date(t).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+export const timeOfDay = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+export function dayName(t: number): string {
+  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((start(new Date()) - start(new Date(t))) / 86_400_000)
+  if (days < 2) return days < 1 ? 'Today' : 'Yesterday'
+  return new Date(t).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+}
 export const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB')
 export const memory = (b: number) => `${Math.round(b / 1_048_576)} MB`
 
@@ -33,3 +40,8 @@ export const STATUS: Record<Status, { label: string; tone: Tone }> = {
   interrupted: { label: 'Interrupted', tone: 'bad' },
 }
 export type Tone = 'ok' | 'warn' | 'bad' | 'run' | 'muted'
+
+/** "preReleaseVariantBE-v0.13.0" gives "v0.13.0": the part people look for. */
+export const version = (tag: string | null | undefined) => /v\d[\w.+-]*$/.exec(tag ?? '')?.[0] ?? null
+/** The version tag on the live commit, preferring one that belongs to its branch. Without a tag, the commit itself. */
+export const liveVersion = (r: RepoInfo) => version(r.tags.find((t) => r.branch && t.startsWith(r.branch)) ?? r.tags[0]) ?? sha(r)

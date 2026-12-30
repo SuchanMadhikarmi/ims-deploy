@@ -2,25 +2,25 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as Popover from '@radix-ui/react-popover'
 import { Command } from 'cmdk'
 import { Check, ChevronsUpDown, X } from 'lucide-react'
-import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
 import type { Tone } from '../format.ts'
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
 const BUTTON = {
   primary: 'bg-cta text-cta-ink hover:bg-cta-hover font-medium',
-  secondary: 'border border-line-strong bg-panel hover:bg-raised',
+  secondary: 'bg-raised hover:bg-thumb',
   quiet: 'text-soft hover:bg-raised hover:text-ink',
   danger: 'border border-bad/40 text-bad hover:bg-bad/10',
 }
-export function Button({ kind = 'secondary', small, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: keyof typeof BUTTON; small?: boolean }) {
+export function Button({ kind = 'secondary', small, large, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: keyof typeof BUTTON; small?: boolean; large?: boolean }) {
   return (
     <button
       type="button"
       {...p}
       className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-2 rounded-md whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45',
-        small ? 'h-7 px-2.5 text-[13px]' : 'h-9 px-3.5',
+        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap transition-[background-color,color,transform] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
+        large ? 'h-12 rounded-xl px-6 text-[15px]' : small ? 'h-7 rounded-md px-2.5 text-[13px]' : 'h-9 rounded-lg px-4',
         BUTTON[kind], className,
       )}
     />
@@ -36,13 +36,28 @@ export function IconButton({ label, className, ...p }: ButtonHTMLAttributes<HTML
   )
 }
 
+/** The thumb slides between options, so the change is visible and not just a new highlight. */
 export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null)
+  const names = options.map((o) => o.join()).join()
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = box.current?.querySelector<HTMLElement>('[aria-pressed=true]')
+      if (el) setThumb({ left: el.offsetLeft, width: el.offsetWidth })
+    }
+    place()
+    const watch = new ResizeObserver(place)
+    watch.observe(box.current!)
+    return () => watch.disconnect()
+  }, [value, names])
   return (
-    <div role="group" aria-label={label} className="inline-flex rounded-lg border bg-rail p-0.5">
+    <div ref={box} role="group" aria-label={label} className="relative inline-flex max-w-full rounded-[10px] bg-raised p-[3px]">
+      {thumb && <span aria-hidden className="absolute inset-y-[3px] rounded-[7px] bg-thumb transition-[left,width] duration-[260ms]" style={thumb} />}
       {options.map(([v, text]) => (
         <button
           key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}
-          className={cx('h-7 rounded-md px-3 text-[13px] transition-colors', v === value ? 'bg-raised text-ink ring-1 ring-line-strong' : 'text-soft hover:text-ink')}
+          className={cx('relative h-[30px] truncate rounded-[7px] px-3.5 text-[13px] transition-colors', v === value ? 'font-medium text-ink' : 'text-soft hover:text-ink')}
         >
           {text}
         </button>
@@ -75,17 +90,17 @@ export const Notice = ({ tone, children }: { tone: Tone; children: ReactNode }) 
 )
 
 export const Panel = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <section className={cx('rounded-xl border bg-panel', className)}>{children}</section>
+  <section className={cx('rounded-2xl bg-panel ring-1 ring-line ring-inset', className)}>{children}</section>
 )
 
 export const PageTitle = ({ title, children }: { title: ReactNode; children?: ReactNode }) => (
-  <div className="mb-6 flex min-h-9 flex-wrap items-center justify-between gap-3">
-    <h1 className="text-xl">{title}</h1>
+  <div className="mb-8 flex min-h-10 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+    <h1 className="display text-[32px]">{title}</h1>
     <div className="flex flex-wrap items-center gap-2">{children}</div>
   </div>
 )
 
-const INPUT = 'h-9 w-full rounded-md border border-line-strong bg-canvas px-3 transition-colors hover:border-muted disabled:opacity-50'
+const INPUT = 'h-10 w-full rounded-lg border border-line-strong bg-canvas px-3 transition-colors hover:border-muted disabled:opacity-50'
 export function Field({ label, hint, error, mono, ...p }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string; error?: string; mono?: boolean }) {
   const id = useId()
   return (
@@ -205,12 +220,12 @@ export function Modal({ open, onClose, title, description, side, wide, children,
             'fixed z-40 flex flex-col border-line-strong bg-panel outline-none',
             side
               ? 'inset-y-0 right-0 w-full max-w-3xl border-l animate-[slide-in_180ms_var(--ease-out)]'
-              : cx('top-1/2 left-1/2 max-h-[90dvh] w-[calc(100vw-32px)] -translate-1/2 rounded-xl border animate-[appear_140ms]', wide ? 'max-w-2xl' : 'max-w-md'),
+              : cx('top-1/2 left-1/2 max-h-[90dvh] w-[calc(100vw-32px)] -translate-1/2 rounded-2xl border animate-[appear_140ms]', wide ? 'max-w-2xl' : 'max-w-md'),
           )}
         >
           <header className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
             <div className="min-w-0">
-              <Dialog.Title className="text-base">{title}</Dialog.Title>
+              <Dialog.Title className="display text-xl">{title}</Dialog.Title>
               {description && <Dialog.Description className="mt-1 text-[13px] text-soft">{description}</Dialog.Description>}
             </div>
             <Dialog.Close asChild><IconButton label="Close" className="-mt-1 -mr-2"><X size={16} strokeWidth={1.5} /></IconButton></Dialog.Close>

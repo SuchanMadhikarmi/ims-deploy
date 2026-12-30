@@ -34,7 +34,7 @@ export function LogView({ log, step, stepTitle, onClearStep, className }: {
     }
   }
   return (
-    <div className={cx('flex min-h-0 flex-col overflow-hidden rounded-xl border bg-well', className)}>
+    <div className={cx('flex min-h-0 flex-col overflow-hidden rounded-2xl bg-well ring-1 ring-line ring-inset', className)}>
       <div className="flex flex-wrap items-center gap-2 border-b bg-panel px-3 py-2">
         <label className="flex min-w-40 flex-1 items-center gap-2 text-muted">
           <Search size={15} strokeWidth={1.5} />

@@ -25,13 +25,13 @@ export function SitesPage() {
   return (
     <>
       <PageTitle title="Sites"><Button kind="primary" onClick={() => setDraft(BLANK)}><Plus size={16} strokeWidth={1.5} />Add site</Button></PageTitle>
-      <p className="-mt-3 mb-6 max-w-[70ch] text-soft">Smart paste, Manual and Environments all use this list. When a domain has several profiles, the keyword found in the branch name decides which one is used.</p>
+      <p className="-mt-4 mb-8 max-w-[70ch] text-soft">Smart paste, Manual and Environments all use this list. When a domain has several profiles, the keyword found in the branch name decides which one is used.</p>
       {error && <Notice tone="bad">{error}</Notice>}
       <div className="space-y-3">
         {sites?.map((s) => (
           <Panel key={s.id} className="p-5">
             <div className="mb-4 flex flex-wrap items-center gap-3">
-              <h2><Mono className="text-sm">{s.domain}</Mono></h2>
+              <h2 className="display text-lg">{s.domain}</h2>
               <Pill tone="muted">{s.match ? `Branch contains "${s.match}"` : 'Default'}</Pill>
               {s.fixIndex && <Pill tone="warn">Keeps base href</Pill>}
               <div className="ml-auto flex">

@@ -53,7 +53,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
             {NAV.map(([to, label, Icon]) => {
               const here = to === '/' ? path === '/' || path.startsWith('/deployments') : path.startsWith(to)
               return (
-                <Link key={to} href={to} aria-current={here ? 'page' : undefined} className={cx('flex h-9 items-center gap-2.5 rounded-md px-2.5 whitespace-nowrap transition-colors', here ? 'bg-raised text-ink' : 'text-soft hover:bg-raised/60 hover:text-ink')}>
+                <Link key={to} href={to} aria-current={here ? 'page' : undefined} className={cx('flex h-10 items-center gap-3 rounded-lg px-3 whitespace-nowrap transition-colors', here ? 'bg-raised font-medium text-ink' : 'text-soft hover:bg-raised/60 hover:text-ink')}>
                   <Icon size={16} strokeWidth={1.5} className="max-sm:hidden" />{label}
                 </Link>
               )
@@ -66,17 +66,17 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         </aside>
         <div className="min-w-0">
           {active && path !== `/deployments/${active.id}` && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-panel px-4 py-2.5 text-[13px] md:px-8">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-panel px-4 py-2.5 text-[13px] md:px-10">
               <Dot tone={active.status === 'paused' ? 'warn' : 'run'} live={active.status === 'running'} />
-              <span>
+              <span className="min-w-0">
                 Deployment #{active.id} by {active.user} {active.status === 'paused' ? 'is waiting for a decision' : 'is in progress'}.
                 <span className="text-soft"> New deployments are locked until it ends.</span>
               </span>
               <Link href={`/deployments/${active.id}`} className="underline underline-offset-4">Watch it</Link>
             </div>
           )}
-          {error && <div className="px-4 pt-4 md:px-8"><Notice tone="warn">{error} Trying again.</Notice></div>}
-          <main className="mx-auto max-w-[1320px] px-4 py-6 md:px-8 md:py-8">
+          {error && <div className="px-4 pt-4 md:px-10"><Notice tone="warn">{error} Trying again.</Notice></div>}
+          <main className="mx-auto max-w-[1360px] px-4 py-6 md:px-10 md:py-10">
             <Switch>
               <Route path="/" component={DeployPage} />
               <Route path="/deployments/:id">{(p) => <LivePage key={p.id} id={Number(p.id)} />}</Route>

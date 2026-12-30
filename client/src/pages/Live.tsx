@@ -1,13 +1,15 @@
-import { Check, ChevronDown, Circle, CircleSlash, LoaderCircle, X } from 'lucide-react'
+import { Check, Circle, CircleSlash, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'wouter'
-import type { Decision, Deployment, Health, LogLine, Step, StepKey } from '../../../shared/types.ts'
+import type { Decision, Deployment, LogLine, Step, StepKey } from '../../../shared/types.ts'
 import { api, ApiError } from '../api.ts'
 import { useAppState } from '../app-state.ts'
 import { LogView } from '../components/LogView.tsx'
+import { planParts, stateText } from '../components/parts.ts'
+import { Schematic, type Part, type PartState } from '../components/Schematic.tsx'
 import { JournalLines } from '../components/ServiceLogs.tsx'
-import { Button, cx, Dot, Mono, Notice, Panel, Pill } from '../components/ui.tsx'
-import { ago, dateTime, duration, memory, refName, sha, STATUS } from '../format.ts'
+import { Button, cx, Dot, Modal, Mono, Notice, Panel, Pill } from '../components/ui.tsx'
+import { dateTime, duration, memory, refName, sha, STATUS } from '../format.ts'
 
 type Reply = { deployment: Deployment; log: LogLine[]; now: number }
 const live = (d: Deployment | null) => d?.status === 'running' || d?.status === 'paused'
@@ -53,10 +55,22 @@ function useDeployment(id: number) {
   return { d, log, error, skew, refresh: () => poke.current() }
 }
 
+const DOING: Record<StepKey, string> = {
+  check: 'Checking branches, tags and services', backend: 'Updating the backend', lb: 'Updating the load-balance copy',
+  frontend: 'Updating the frontend', restart: 'Restarting services',
+}
+function headline(d: Deployment): string {
+  if (d.status === 'running') return DOING[d.steps.find((s) => s.state === 'running')?.key ?? 'check']
+  if (d.status === 'paused') return `${d.steps.findLast((s) => s.state === 'failed')!.title} failed`
+  if (d.status === 'success') return 'Deployed and running'
+  return STATUS[d.status].label
+}
+
 export function LivePage({ id }: { id: number }) {
   const { d, log, error, skew, refresh } = useDeployment(id)
   const { reload } = useAppState()
   const [step, setStep] = useState<StepKey | null>(null)
+  const [journal, setJournal] = useState<string | null>(null)
   const status = d?.status
   useEffect(() => {
     reload()
@@ -64,26 +78,111 @@ export function LivePage({ id }: { id: number }) {
   if (!d) return error ? <Notice tone="bad">{error}</Notice> : <p className="text-soft">Loading</p>
 
   const s = STATUS[d.status]
+  const opened = d.health.find((h) => h.name === journal)
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h1 className="text-xl tabular-nums">Deployment #{d.id}</h1>
-        <Pill tone={s.tone} dot live={d.status === 'running'}>{s.label}</Pill>
-        {d.plan.domain && <Mono className="text-soft">{d.plan.domain}</Mono>}
-        <span className="text-[13px] text-soft">Started by {d.user}, {dateTime(d.createdAt)}</span>
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0">
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-soft"><Pill tone={s.tone} dot live={d.status === 'running'}>{s.label}</Pill>Deployment #{d.id} by {d.user}, {dateTime(d.createdAt)}</p>
+          <h1 key={headline(d)} className="display mt-4 text-[32px] animate-[settle_260ms_var(--ease-out)] sm:text-[40px]">{headline(d)}</h1>
+          <p className="mt-2 text-base text-soft">{live(d) ? d.plan.domain : d.summary}</p>
+        </div>
         <Elapsed d={d} skew={skew} />
       </div>
       {error && <div className="mb-4"><Notice tone="warn">{error} The deployment keeps running. Trying again.</Notice></div>}
-      <div className="grid items-start gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
-        <Steps d={d} selected={step} onSelect={(k) => setStep(k === step ? null : k)} />
-        <div className="min-w-0 space-y-6">
-          {d.status === 'paused' && <DecisionBar d={d} onDone={refresh} />}
-          {!live(d) && <Result d={d} />}
-          {d.health.length > 0 && <div className="grid gap-3 xl:grid-cols-2">{d.health.map((h) => <HealthCard key={h.name} h={h} />)}</div>}
-          <LogView log={log} step={step} stepTitle={d.steps.find((x) => x.key === step)?.title} onClearStep={() => setStep(null)} className="h-[480px]" />
-        </div>
+      <Progress d={d} selected={step} onSelect={(k) => setStep(k === step ? null : k)} />
+      <div className="mt-8 space-y-6">
+        {d.status === 'paused' && <DecisionBar d={d} onDone={refresh} />}
+        <Schematic {...liveSchematic(d, setJournal)} />
+        {!live(d) && (
+          <div className="flex flex-wrap gap-2">
+            <LinkButton href="/" primary>New deployment</LinkButton>
+            <LinkButton href={`/?from=${d.id}`}>Redeploy</LinkButton>
+          </div>
+        )}
+        <LogView log={log} step={step} stepTitle={d.steps.find((x) => x.key === step)?.title} onClearStep={() => setStep(null)} className="h-[440px]" />
       </div>
+      <Modal side open={!!opened} onClose={() => setJournal(null)} title={journal} description="The last journal lines, taken right after the restart">
+        <JournalLines lines={opened?.log} />
+      </Modal>
     </>
+  )
+}
+
+const LinkButton = ({ href, primary, children }: { href: string; primary?: boolean; children: React.ReactNode }) => (
+  <Link href={href} className={cx('inline-flex h-10 items-center rounded-lg px-5 transition-[background-color,transform] active:scale-[0.98]', primary ? 'bg-cta font-medium text-cta-ink hover:bg-cta-hover' : 'bg-raised hover:bg-thumb')}>{children}</Link>
+)
+
+/** Turns the deployment's steps and health checks into the state of each part of the drawing. */
+function liveSchematic(d: Deployment, openJournal: (name: string) => void): React.ComponentProps<typeof Schematic> {
+  const stepOf = (key: StepKey) => d.steps.find((s) => s.key === key)
+  const restart = stepOf('restart')!
+  const healthOf = (name: string) => d.health.find((h) => h.name === name)
+  const next = d.plan.services.find((n) => !healthOf(n))
+  const journal = (name: string) => healthOf(name) && <button type="button" onClick={() => openJournal(name)} className="rounded-md px-2 py-1 text-xs text-soft transition-colors hover:bg-thumb hover:text-ink">Journal</button>
+
+  const parts = planParts(d.plan, (key) => stepOf(key)?.before ?? null).map((p): Part => {
+    const step = stepOf(p.key)!
+    const h = p.service && healthOf(p.service.name)
+    const restarting = step.state === 'done' && restart.state === 'running' && p.service?.name === next
+    const state: PartState =
+      step.state === 'failed' || (h && !h.ok) ? 'failed'
+        : step.state === 'running' || restarting ? 'active'
+          : step.state === 'done' ? (p.service && !h ? 'waiting' : 'done')
+            : step.state === 'skipped' ? 'skipped' : 'waiting'
+    const note = step.notes.at(-1)
+    const remark: Part['remark'] =
+      step.state === 'failed' ? { tone: 'bad', text: note === 'Skipped by choice' ? 'Failed, skipped' : 'Failed' }
+        : step.state === 'skipped' ? { tone: 'muted', text: 'Skipped' }
+          : step.state === 'running' ? { tone: 'run', text: note ?? 'Updating' }
+            : restarting ? { tone: 'run', text: 'Restarting' }
+              : step.state === 'done' && !h && p.service ? { tone: 'muted', text: 'Updated, not restarted yet' } : undefined
+    return {
+      ...p, state, remark, kept: step.state === 'failed' || step.state === 'skipped',
+      service: p.service && (h
+        ? { name: p.service.name, tone: h.ok ? 'ok' : 'bad', text: h.ok ? `running, PID ${h.pid}${h.memory === null ? '' : `, ${memory(h.memory)}`}` : stateText(h) }
+        : { ...p.service, text: live(d) ? 'will restart' : 'not restarted' }),
+      actions: p.service && journal(p.service.name),
+      detail: step.before && step.after && (
+        <p className="mt-2 text-xs text-soft tabular-nums">
+          {step.after.sha === step.before.sha ? <>Commit <Mono className="text-xs">{sha(step.after)}</Mono>, no change</> : <>Commit <Mono className="text-xs">{sha(step.before)}</Mono> to <Mono className="text-xs text-ink">{sha(step.after)}</Mono></>}
+          {step.notes.includes('Previous version restored') && <span className="text-warn">. Previous version restored</span>}
+        </p>
+      ),
+    }
+  })
+  const n = healthOf('nginx')
+  const active = restart.state === 'running' && next === 'nginx'
+  return {
+    parts,
+    proxy: {
+      state: n ? (n.ok ? 'done' : 'failed') : active ? 'active' : 'waiting',
+      tone: n ? (n.ok ? 'ok' : 'bad') : active ? 'run' : 'muted',
+      text: n ? (n.ok ? 'running' : 'not restarted') : active ? 'restarting' : live(d) ? 'will restart' : 'not restarted',
+      actions: journal('nginx'),
+    },
+  }
+}
+
+/** One segment per step. Choosing a segment filters the log. */
+function Progress({ d, selected, onSelect }: { d: Deployment; selected: StepKey | null; onSelect: (k: StepKey) => void }) {
+  const bar: Record<Step['state'], string> = { pending: 'bg-raised', running: 'bg-run/25', done: 'bg-ok', failed: 'bg-bad', skipped: 'bg-raised' }
+  return (
+    <ol className="flex gap-1.5">
+      {d.steps.map((s) => (
+        <li key={s.key} className="min-w-0 flex-1">
+          <button type="button" aria-pressed={selected === s.key} title={`Show only "${s.title}" in the log`} onClick={() => onSelect(s.key)} className="group block w-full text-left">
+            <span className={cx('block h-1 overflow-hidden rounded-full transition-colors duration-500', bar[s.state])}>
+              {s.state === 'running' && <span className="block h-full w-2/5 rounded-full bg-run animate-[sweep_1.5s_ease-in-out_infinite]" />}
+            </span>
+            <span className={cx('mt-2.5 flex items-baseline gap-2 text-[13px] transition-colors group-hover:text-ink', s.state === 'pending' || s.state === 'skipped' ? 'text-muted' : 'text-ink', selected === s.key && 'underline underline-offset-4')}>
+              <span className="truncate max-sm:text-xs">{s.title}<span className="sr-only">, {s.state}</span></span>
+              {s.startedAt && s.endedAt && <span className="text-xs text-muted tabular-nums max-md:hidden">{((s.endedAt - s.startedAt) / 1000).toFixed(1)} s</span>}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ol>
   )
 }
 
@@ -95,7 +194,7 @@ function Elapsed({ d, skew }: { d: Deployment; skew: number }) {
     const t = setInterval(() => tick((n) => n + 1), 100)
     return () => clearInterval(t)
   }, [running])
-  return <span role="timer" className="ml-auto text-lg tabular-nums">{duration((d.endedAt ?? Date.now() + skew) - d.createdAt, true)}</span>
+  return <span role="timer" aria-label="Elapsed time" className="display text-[44px] tabular-nums sm:text-[64px]">{duration((d.endedAt ?? Date.now() + skew) - d.createdAt, true)}</span>
 }
 
 const ICON = {
@@ -103,16 +202,16 @@ const ICON = {
   failed: [X, 'text-bad'], skipped: [CircleSlash, 'text-muted'],
 } as const
 
-export function Steps({ d, selected, onSelect }: { d: Deployment; selected?: StepKey | null; onSelect?: (k: StepKey) => void }) {
+export function Steps({ d }: { d: Deployment }) {
   return (
-    <ol className="rounded-xl border bg-panel p-2">
+    <ol>
       {d.steps.map((s, i) => {
         const [Icon, color] = ICON[s.state]
-        const body = (
-          <>
+        return (
+          <li key={s.key} className="flex gap-3 py-2">
             <span className="flex flex-col items-center">
               <Icon size={16} strokeWidth={s.state === 'pending' ? 1.5 : 2} className={cx('mt-0.5 shrink-0', color)} />
-              {i < d.steps.length - 1 && <span aria-hidden className="mt-1.5 -mb-3 w-px flex-1 bg-line-strong" />}
+              {i < d.steps.length - 1 && <span aria-hidden className="mt-1.5 -mb-2.5 w-px flex-1 bg-line-strong" />}
             </span>
             <span className="min-w-0 flex-1 pb-1">
               <span className="flex items-baseline justify-between gap-2">
@@ -121,14 +220,6 @@ export function Steps({ d, selected, onSelect }: { d: Deployment; selected?: Ste
               </span>
               <StepDetail d={d} s={s} />
             </span>
-          </>
-        )
-        const row = 'flex w-full gap-3 rounded-lg px-3 py-2.5 text-left'
-        return (
-          <li key={s.key}>
-            {onSelect
-              ? <button type="button" aria-pressed={selected === s.key} title="Show only this step in the log" onClick={() => onSelect(s.key)} className={cx(row, 'transition-colors hover:bg-raised', selected === s.key && 'bg-raised')}>{body}</button>
-              : <div className={row}>{body}</div>}
           </li>
         )
       })}
@@ -159,6 +250,7 @@ function DecisionBar({ d, onDone }: { d: Deployment; onDone: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const failed = d.steps.findLast((s) => s.state === 'failed')!
+  const down = failed.key === 'restart' ? d.health.find((h) => !h.ok) : undefined
   const choose = async (choice: Decision) => {
     setBusy(true)
     setError('')
@@ -172,51 +264,16 @@ function DecisionBar({ d, onDone }: { d: Deployment; onDone: () => void }) {
     frontend: 'Continue anyway skips the frontend and restarts the backend services.',
   }
   return (
-    <Panel className="border-bad/40 p-5">
-      <h2 className="text-[15px]">{failed.title} failed</h2>
-      <p className="mt-1.5 font-mono text-[13px] break-words text-bad">{failed.error}</p>
+    <Panel className="p-6 ring-bad/50!">
+      <h2 className="sr-only">What to do next</h2>
+      <p className="text-[15px] break-words text-bad">{failed.error}</p>
       {failed.notes.includes('Previous version restored') && <p className="mt-2 flex items-center gap-2 text-[13px]"><Dot tone="ok" />The previous version of the site is back in place.</p>}
       {d.choices.includes('continue') && <p className="mt-2 text-[13px] text-soft">{next[failed.key]}</p>}
+      {down && <JournalLines lines={down.log.slice(-8)} className="mt-4 max-h-52" />}
       {error && <div className="mt-3"><Notice tone="bad">{error}</Notice></div>}
-      <div className="mt-4 flex flex-wrap gap-2">
-        {d.choices.map((c) => <Button key={c} kind={c === 'retry' ? 'primary' : c === 'stop' ? 'danger' : 'secondary'} disabled={busy} onClick={() => choose(c)}>{CHOICE[c]}</Button>)}
+      <div className="mt-5 flex flex-wrap gap-2">
+        {d.choices.map((c) => <Button key={c} large kind={c === 'retry' ? 'primary' : c === 'stop' ? 'danger' : 'secondary'} disabled={busy} onClick={() => choose(c)}>{CHOICE[c]}</Button>)}
       </div>
-    </Panel>
-  )
-}
-
-function Result({ d }: { d: Deployment }) {
-  return (
-    <Panel className="flex flex-wrap items-center justify-between gap-4 p-5">
-      <div className="min-w-0 flex-1 basis-64">
-        <h2 className="flex items-center gap-2.5 text-[15px]"><Dot tone={STATUS[d.status].tone} />{d.status === 'success' ? 'Deployed and running' : STATUS[d.status].label}</h2>
-        <p className="mt-1 text-[13px] break-words text-soft">{d.summary}</p>
-      </div>
-      <div className="flex gap-2">
-        <Link href={`/?from=${d.id}`} className="inline-flex h-9 items-center rounded-md border border-line-strong px-3.5 transition-colors hover:bg-raised">Redeploy</Link>
-        <Link href="/" className="inline-flex h-9 items-center rounded-md border border-line-strong px-3.5 transition-colors hover:bg-raised">New deployment</Link>
-      </div>
-    </Panel>
-  )
-}
-
-function HealthCard({ h }: { h: Health }) {
-  const [open, setOpen] = useState(!h.ok)
-  return (
-    <Panel className={cx('min-w-0 p-4', open && 'xl:col-span-2')}>
-      <div className="flex items-center justify-between gap-3">
-        <Mono className="font-medium">{h.name}</Mono>
-        <Pill tone={h.ok ? 'ok' : 'bad'} dot>{h.state} ({h.sub})</Pill>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-soft tabular-nums">
-        <span>PID {h.pid || 'none'}</span>
-        {h.memory !== null && <span>{memory(h.memory)}</span>}
-        {h.since && <span>Started {ago(h.since)}</span>}
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="ml-auto inline-flex items-center gap-1 hover:text-ink">
-          Journal<ChevronDown size={14} strokeWidth={1.5} className={cx('transition-transform', open && 'rotate-180')} />
-        </button>
-      </div>
-      {open && <JournalLines lines={h.log} className="mt-3 max-h-60" />}
     </Panel>
   )
 }
