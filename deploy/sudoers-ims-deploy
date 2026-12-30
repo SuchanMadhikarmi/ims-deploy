@@ -1,0 +1,4 @@
+# /etc/sudoers.d/ims-deploy
+# IMS Deploy may run this one root-owned script, which checks every argument itself.
+# Check before installing:  visudo -cf sudoers-ims-deploy
+__USER__ ALL=(root) NOPASSWD: /usr/local/sbin/ims-deploy-helper

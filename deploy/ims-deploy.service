@@ -1,0 +1,20 @@
+[Unit]
+Description=IMS Deploy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__DIR__
+EnvironmentFile=/etc/ims-deploy.conf
+Environment=NODE_ENV=production
+ExecStart=__NODE__ server/index.ts
+Restart=on-failure
+RestartSec=2
+UMask=0077
+# Do not add NoNewPrivileges, or options that imply it: sudo would stop working.
+# Do not add ProtectSystem=strict or ProtectHome: git has to write to the site folders.
+ProtectSystem=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# The only program IMS Deploy runs as root (see deploy/sudoers-ims-deploy).
+# It accepts a fixed list of actions and checks every argument itself.
+#
+#   ims-deploy-helper <action> backend|frontend <folder> [ref]
+#   ims-deploy-helper restart|logs <service> [lines]
+set -euo pipefail
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export GIT_TERMINAL_PROMPT=0 GIT_MERGE_AUTOEDIT=no
+umask 022
+
+die() { echo "$*" >&2; exit 2; }
+
+# Root always reads the fixed, root-owned file. Only demo mode and tests (not root) may use another.
+CONF=/etc/ims-deploy.conf
+if [[ $EUID -ne 0 && -n "${IMS_HELPER_CONF:-}" ]]; then CONF="$IMS_HELPER_CONF"; fi
+[[ -r "$CONF" ]] || die "Cannot read $CONF"
+BACKEND_BASE="" FRONTEND_BASE=""
+while IFS='=' read -r key value; do
+  case "$key" in
+    BACKEND_BASE) BACKEND_BASE="$value" ;;
+    FRONTEND_BASE) FRONTEND_BASE="$value" ;;
+  esac
+done < <(cat -- "$CONF"; echo)
+
+ACTION="${1:-}"
+
+# ---- services ---------------------------------------------------------------
+if [[ "$ACTION" == restart || "$ACTION" == logs ]]; then
+  svc="${2:-}"
+  shopt -s nocasematch
+  [[ "$svc" == nginx || "$svc" =~ ^WEB[A-Za-z0-9@._-]*\.service$ ]] || die "Service not allowed: $svc"
+  shopt -u nocasematch
+  if [[ "$ACTION" == logs ]]; then
+    lines="${3:-25}"
+    [[ "$lines" =~ ^[0-9]{1,4}$ ]] || die "Invalid line count"
+    exec timeout 20 journalctl -u "$svc" -n "$lines" --no-pager -o short-iso
+  fi
+  if [[ "$svc" == nginx ]]; then
+    # Restarting nginx with a broken config would take every site down.
+    timeout 20 nginx -t || die "The nginx configuration is invalid, so nginx was not restarted."
+  fi
+  exec timeout 120 systemctl restart "$svc"
+fi
+
+# ---- repositories -----------------------------------------------------------
+case "${2:-}" in
+  backend) base="$BACKEND_BASE" ;;
+  frontend) base="$FRONTEND_BASE" ;;
+  *) die "Expected backend or frontend" ;;
+esac
+[[ "$base" == /* && -d "$base" ]] || die "Base folder not found: $base"
+base="$(realpath -e -- "$base")"
+
+folder="${3:-}"
+[[ "$folder" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && "$folder" != *..* ]] || die "Invalid folder name: $folder"
+dir="$(realpath -e -- "$base/$folder" 2>/dev/null)" || die "Folder not found: $base/$folder"
+[[ "$dir" == "$base"/* ]] || die "Folder is outside $base: $folder"
+[[ -d "$dir/.git" ]] || die "Not a git repository: $dir"
+
+ref="${4:-}"
+need_ref() {
+  [[ "$ref" =~ ^[A-Za-z0-9._/@+-]+$ ]] || die "Invalid git ref: $ref"
+  [[ "$ref" != *..* && "$ref" != *//* && "$ref" != /* && "$ref" != */ && "$ref" != .* && "$ref" != *. && "$ref" != *.lock ]] ||
+    die "Invalid git ref: $ref"
+}
+need_branch() { need_ref; [[ "$ref" != -* ]] || die "Invalid branch name: $ref"; }
+
+run_git() { timeout -k 10 300 git -C "$dir" "$@"; }
+
+index="$dir/index.html"
+backup="$dir/.git/ims-index-backup.html"
+need_index() { [[ -f "$index" && ! -L "$index" ]] || die "index.html not found in $dir"; }
+
+case "$ACTION" in
+  info)
+    # Line 1: branch (empty when detached). Line 2: tags on this commit. Then sha, time, subject.
+    run_git symbolic-ref --short -q HEAD || echo
+    run_git tag --points-at HEAD --sort=-version:refname | paste -sd ' ' -
+    run_git log -1 --no-show-signature --format='%H%n%ct%n%s'
+    ;;
+  branches) run_git for-each-ref --format='%(refname)' refs/remotes/origin ;;
+  tags) run_git tag -l --sort=-version:refname ;;
+  fetch) run_git fetch origin ;;
+  fetch-tags) run_git fetch --tags origin ;;
+  check-branch)
+    need_branch
+    run_git ls-remote --exit-code origin "refs/heads/$ref" || die "Branch '$ref' does not exist on origin."
+    ;;
+  # Only the requested tag, taken from origin even if it was moved there.
+  fetch-tag)
+    need_ref
+    run_git fetch origin "+refs/tags/$ref:refs/tags/$ref" || die "Could not get tag '$ref' from origin. Does it exist?"
+    ;;
+  checkout) need_branch; run_git checkout "$ref" -- ;;
+  pull) need_branch; run_git pull origin "$ref" ;;
+  # The full ref also keeps tags such as "-v0.2.0" from being read as options.
+  checkout-tag) need_ref; run_git -c advice.detachedHead=false checkout "refs/tags/$ref" -- ;;
+
+  index-read) need_index; cat -- "$index" ;;
+  index-backup) need_index; cp -p -- "$index" "$backup" ;;
+  index-remove) need_index; [[ -f "$backup" ]] || die "No backup of index.html"; rm -- "$index" ;;
+  index-checkout) run_git checkout HEAD -- index.html || die "The new version has no index.html." ;;
+  index-write)
+    need_index
+    tmp="$(mktemp "$dir/.git/ims-index-new.XXXXXX")"
+    trap 'rm -f -- "$tmp"' EXIT
+    cat > "$tmp"
+    [[ -s "$tmp" ]] || die "Refusing to write an empty index.html"
+    cat -- "$tmp" > "$index"   # keeps the file's owner and permissions
+    ;;
+  index-rollback)
+    # With a commit, the other files go back to it as well. index.html is restored either way.
+    if [[ -f "$backup" ]]; then
+      [[ -z "$ref" || "$ref" =~ ^[0-9a-f]{40,64}$ ]] || die "Invalid commit: $ref"
+      rm -f -- "$index"
+      files=ok
+      if [[ -n "$ref" && "$(run_git rev-parse HEAD)" != "$ref" ]]; then
+        run_git -c advice.detachedHead=false checkout --detach "$ref" -- >&2 || files=kept
+      fi
+      cp -p -- "$backup" "$index"
+      rm -- "$backup"
+      echo "restored files=$files"
+    fi
+    ;;
+  index-done) rm -f -- "$backup" ;;
+  *) die "Unknown action: $ACTION" ;;
+esac

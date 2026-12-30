@@ -1,0 +1,70 @@
+# IMS Deploy
+
+A web page that replaces `updatedsmart.sh`: paste a release message, check the plan, deploy, and watch it run.
+
+## Try it on a laptop
+
+Needs Node.js 22.18 or newer and git.
+
+```
+npm ci
+npm run demo
+```
+
+Open http://127.0.0.1:4100 and sign in as `demo` / `demo` (or `asha` / `demo` as a second person). Demo mode uses the real deployment code on throwaway git repositories in `.demo/`, with pretend services. It never touches nginx, systemd or real sites.
+
+For UI work, run `IMS_DEMO=1 npm start` and `npm run dev` in two terminals.
+
+## Install on the server
+
+Use the same Linux user that runs `updatedsmart.sh` today.
+
+1. Check that git works without asking for a password. If it asks, fix that first:
+   `sudo -H git -C /var/www/html/WEBPOSREDIRECTFRONT fetch origin < /dev/null`
+2. Copy this folder to the server and run `./deploy/install.sh`. Run it again after every update.
+3. Copy `deploy/nginx-ims-deploy.conf` to `/etc/nginx/sites-available/ims-deploy`, set the name and certificate, link it into `sites-enabled`, then run `sudo nginx -t && sudo systemctl reload nginx`.
+4. Without https, set `COOKIE_SECURE=0` in `/etc/ims-deploy.conf` and restart. Do this only on a VPN or private network, because passwords then travel unencrypted.
+
+### First run checklist
+
+- [ ] `sudo -n /usr/local/sbin/ims-deploy-helper info frontend WEBPOSREDIRECTFRONT` prints a branch and commit.
+- [ ] Environments shows a version and a running service for every site.
+- [ ] Deploy the version that is already live to one low-risk site, frontend only.
+- [ ] Do the same for its backend, then for an `account` frontend, and check its base href under Environments.
+
+Keep `updatedsmart.sh` until these pass. Do not use both at the same time: the script does not know about the lock.
+
+## Everyday tasks
+
+| Task | How |
+|---|---|
+| Add a user or change a password | `npm run add-user` |
+| Remove a user | `npm run add-user -- --remove NAME` |
+| Add or change a site | Sites page |
+| See the app's own log | `sudo journalctl -u ims-deploy -n 50` |
+| Change folders or port | Edit `/etc/ims-deploy.conf`, then `sudo systemctl restart ims-deploy` |
+| Back up | Copy the `data/` folder. It holds sites, users and history |
+
+Everyone who can sign in can deploy, restart services and edit sites.
+
+## How a deployment works
+
+1. **Check.** Fetches every repository and confirms that the branches, tags and services exist. If anything is wrong it stops here and nothing has changed.
+2. **Backend**, then its **load-balance copy**, then **Frontend**: checkout, pull, and the tag if there is one.
+3. **Restart** nginx and the updated services. Each must come up within 5 seconds and stay up for 2 more.
+
+If step 2 or 3 fails, the deployment waits for someone to choose Retry, Continue anyway or Stop. Nobody else can deploy until then.
+
+**Frontends that keep their base href** (a switch on the Sites page): `index.html` is backed up, removed, updated from git, and gets this server's `<base href>` written back. If anything fails, the previous version is restored.
+
+**If the app or server stops mid-deployment**, that run is marked Interrupted at the next start, and a half-updated `index.html` is restored. So avoid `systemctl restart ims-deploy` during a deployment.
+
+## Security
+
+- `sudo` allows one script, `/usr/local/sbin/ims-deploy-helper`. It accepts a fixed list of actions, only folders inside the two base folders, and only `nginx` and `WEB*.service`.
+- git runs as root, as it did in the old script, so hooks inside those repositories run as root too. Treat access to this app as access to the server.
+- The app listens on 127.0.0.1 only. Put it behind https, and preferably a VPN.
+
+## Development
+
+`npm test`, `npm run typecheck`, `npm run build`. The code is in `shared/` (parser and plan), `server/`, `helper/` (the root script) and `client/`.
