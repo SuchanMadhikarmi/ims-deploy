@@ -41,11 +41,13 @@ Keep `updatedsmart.sh` until these pass. Do not use both at the same time: the s
 | Add, move or remove people | Team page (DevOps only) |
 | See who did what | Team page, Activity |
 | Change your own password | Click your name in the sidebar |
+| Set up or change email | Team page, Email |
+| Unlock an account | Team page, Unlock. It also ends by itself, or with a password reset |
 | Locked out of every admin account | `./deploy/add-user.sh` on the server adds an admin or sets a password |
 | Add or change a site | Sites page (DevOps only) |
 | See the app's own log | `sudo journalctl -u ims-deploy -n 50` |
 | Change folders or port | Edit `/etc/ims-deploy.conf`, then `sudo systemctl restart ims-deploy` |
-| Back up | Copy the `data/` folder. It holds sites, users, history and the activity log |
+| Back up | Copy the `data/` folder. It holds sites, users, history, the activity log and the email key |
 
 ## Roles
 
@@ -58,6 +60,16 @@ Keep `updatedsmart.sh` until these pass. Do not use both at the same time: the s
 | Manage people, see the activity log | Yes | No |
 
 Give every person their own account. A new account gets a temporary password that works only for choosing a real one, so nobody else knows it and the records can be trusted. Accounts from before roles existed are DevOps.
+
+## Email and locked accounts
+
+Emails go out through Zoho ZeptoMail over https. Enter the API key, the sender and the DevOps addresses under Team, Email, then use "Save and send a test". The key is stored in `data/email.json` on the server. Never put it in this repository.
+
+- **Forgotten password:** the link on the sign-in page emails a link that works once, for 30 minutes. It needs an email address on the account (Team page).
+- **Limits:** 5 wrong passwords lock an account for 30 minutes. Asking for more than 3 reset emails within an hour locks it for an hour.
+- **Failures:** the DevOps addresses get an email when a deployment fails or waits for a decision, how it ended, when one was cut off by a crash or reboot, and when a manual restart fails. If an email cannot be sent, Team, Activity says why.
+
+Emails cover what runs in this app, not `updatedsmart.sh` started by hand.
 
 ## How a deployment works
 

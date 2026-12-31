@@ -9,8 +9,8 @@ const t = setup(['WEBPOSREDIRECT', 'WEBPOSREDIRECTFRONT'])
 t.store.saveUsers({ ram: await hashPassword('correct-horse') })
 const app = buildApp(t.store, t.sys, t.deployer)
 const H = { 'x-ims-deploy': '1' }
-const login = (password: string, ip = '10.0.0.1') =>
-  app.inject({ method: 'POST', url: '/api/login', headers: H, remoteAddress: ip, payload: { username: 'Ram', password } })
+const login = (password: string, ip = '10.0.0.1', username = 'Ram') =>
+  app.inject({ method: 'POST', url: '/api/login', headers: H, remoteAddress: ip, payload: { username, password } })
 const session = (await login('correct-horse')).cookies[0]!.value
 const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object, headers: object = H) =>
   app.inject({ method, url, headers: { ...headers }, cookies: { session }, ...(payload && { payload }) })
@@ -23,9 +23,9 @@ test('requires sign-in and the request header', async () => {
   assert.equal((await call('GET', '/api/state')).json().user, 'ram')
 })
 
-test('blocks an address after ten wrong passwords, even in parallel', async () => {
-  const codes = (await Promise.all(Array.from({ length: 14 }, () => login('nope', '10.0.0.9')))).map((r) => r.statusCode)
-  assert.equal(codes.filter((c) => c === 401).length, 10)
+test('blocks an address after thirty wrong passwords, even in parallel and for different names', async () => {
+  const codes = (await Promise.all(Array.from({ length: 34 }, (_, i) => login('nope', '10.0.0.9', `someone${i}`)))).map((r) => r.statusCode)
+  assert.equal(codes.filter((c) => c === 401).length, 30)
   assert.equal((await login('correct-horse', '10.0.0.9')).statusCode, 429)
   assert.equal((await login('correct-horse')).statusCode, 200)
 })

@@ -22,6 +22,10 @@ export class Deployer {
   private restarting: string | null = null
   private decide: ((d: Decision) => void) | null = null
   private saveTimer: NodeJS.Timeout | null = null
+  /** Told about failures: with a step while a decision is needed, without one at the end. */
+  onProblem: (d: Deployment, step?: Step) => void = () => {}
+  /** Steps already reported, so a failing retry does not send the same email again. */
+  private reported = new Set<StepKey>()
 
   constructor(store: Store, sys: System) {
     this.store = store
@@ -58,6 +62,7 @@ export class Deployer {
       d.endedAt = Date.now()
       d.summary = [`IMS Deploy stopped during "${step?.title ?? 'startup'}".`, ...notes, this.outcome(d)].join(' ')
       this.store.save(d)
+      this.onProblem(d)
     }
   }
 
@@ -78,6 +83,7 @@ export class Deployer {
     }
     this.store.save(d)
     this.current = d
+    this.reported.clear()
     this.run(d).catch((e) => {
       console.error(e)
       this.finish(d, 'failed', `Unexpected error: ${(e as Error).message}`)
@@ -145,6 +151,8 @@ export class Deployer {
         d.status = 'paused'
         const waiting = new Promise<Decision>((r) => (this.decide = r))
         this.changed()
+        if (!this.reported.has(step.key)) this.onProblem(d, step)
+        this.reported.add(step.key)
         const choice = await waiting
         if (choice === 'retry') continue
         if (choice === 'stop') {
@@ -315,6 +323,8 @@ export class Deployer {
     this.current = null
     this.decide = null
     this.store.save(d)
+    // Also after a success, when people were told earlier that it needed help.
+    if (status !== 'success' || this.reported.size) this.onProblem(d)
   }
 
   private log(d: StoredDeployment, step: StepKey, level: LogLevel, text: string) {

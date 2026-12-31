@@ -46,7 +46,7 @@ rl.close()
 
 const existed = Object.hasOwn(users, name)
 const role = (existed ? users[name]!.role : undefined) ?? 'admin'
-users[name] = { ...(await hashPassword(password)), role }
+users[name] = { ...(existed && users[name]!), ...(await hashPassword(password)), role, mustChange: false }
 store.saveUsers(users)
 store.record('server', 'team', `${existed ? 'changed the password of' : 'added'} ${name} from the command line`, 'local')
 console.log(existed ? `Changed the password for ${name}.` : `Added ${name} as a DevOps admin.`)

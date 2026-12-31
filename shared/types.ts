@@ -8,14 +8,28 @@ export interface Person {
   role: Role
   /** Has a temporary password and has not chosen their own yet. */
   mustChange: boolean
+  email: string
+  /** Signing in is refused until then, after too many attempts. */
+  lockedUntil: number | null
   lastSignIn: number | null
   deployments: number
 }
 
+export interface EmailSettings {
+  from: string
+  /** Who hears about failures. */
+  alerts: string[]
+  /** Where people open this app, used for the links in emails. */
+  appUrl: string
+  /** The key itself never leaves the server. */
+  hasKey: boolean
+}
+export const isEmail = (s: string) => s.length <= 200 && /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(s)
+
 export interface Activity {
   t: number
   user: string
-  kind: 'signin' | 'deploy' | 'service' | 'site' | 'team'
+  kind: 'signin' | 'deploy' | 'service' | 'site' | 'team' | 'email'
   /** Reads as a sentence after the user's name: "restarted nginx". */
   text: string
   ip: string

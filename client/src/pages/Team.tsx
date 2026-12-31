@@ -1,11 +1,12 @@
-import { Check, Copy, KeyRound, Plus, Trash2 } from 'lucide-react'
+import { Check, Copy, KeyRound, LockOpen, Mail, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'wouter'
 import { ROLE_NAME, type Activity, type Person, type Role } from '../../../shared/types.ts'
 import { api, useApi } from '../api.ts'
 import { useAppState } from '../app-state.ts'
+import { EmailTab } from '../components/EmailSettings.tsx'
 import { copyText } from '../components/LogView.tsx'
-import { Button, Field, IconButton, Modal, Notice, PageTitle, Panel, Segmented } from '../components/ui.tsx'
+import { Button, cx, Field, IconButton, Modal, Notice, PageTitle, Panel, Segmented } from '../components/ui.tsx'
 import { ago, dayName, timeOfDay } from '../format.ts'
 
 const ROLES = [['qa', 'QA'], ['admin', 'DevOps']] as const
@@ -15,15 +16,15 @@ const CAN: Record<Role, string> = {
 }
 
 export function TeamPage() {
-  const [tab, setTab] = useState<'people' | 'activity'>('people')
+  const [tab, setTab] = useState<'people' | 'activity' | 'email'>('people')
   const [adding, setAdding] = useState(false)
   return (
     <>
       <PageTitle title="Team">
-        <Segmented label="View" value={tab} options={[['people', 'People'], ['activity', 'Activity']]} onChange={setTab} />
+        <Segmented label="View" value={tab} options={[['people', 'People'], ['activity', 'Activity'], ['email', 'Email']]} onChange={setTab} />
         <Button kind="primary" onClick={() => (setTab('people'), setAdding(true))}><Plus size={16} strokeWidth={1.5} />Add person</Button>
       </PageTitle>
-      {tab === 'people' ? <People adding={adding} onAdded={() => setAdding(false)} /> : <ActivityList />}
+      {tab === 'people' ? <People adding={adding} onAdded={() => setAdding(false)} /> : tab === 'activity' ? <ActivityList /> : <EmailTab />}
     </>
   )
 }
@@ -32,9 +33,10 @@ type Ask = { action: 'reset' | 'remove' | 'move'; person: Person }
 
 function People({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
   const { state } = useAppState()
-  const { data, error, reload } = useApi<Person[]>('/users')
+  const { data, error, reload } = useApi<Person[]>('/users', 15_000)
   const [ask, setAsk] = useState<Ask | null>(null)
   const [secret, setSecret] = useState<{ name: string; password: string } | null>(null)
+  const [mail, setMail] = useState<Person | null>(null)
   const [failed, setFailed] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -52,8 +54,12 @@ function People({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
     setBusy(false)
     void reload()
   }
+  const unlock = async (p: Person) => {
+    await api(`/users/${p.name}/unlock`, 'POST').catch(() => {}) // the list shows whether it worked
+    void reload()
+  }
   const words = ask && {
-    reset: { title: `Reset the password of ${ask.person.name}?`, text: 'They are signed out everywhere and get a new temporary password.', button: 'Reset password' },
+    reset: { title: `Reset the password of ${ask.person.name}?`, text: 'They are signed out everywhere and get a new temporary password. This also unlocks the account.', button: 'Reset password' },
     remove: { title: `Remove ${ask.person.name}?`, text: 'They are signed out and can no longer sign in. Their deployments and activity stay in the records.', button: 'Remove' },
     move: { title: `Move ${ask.person.name} to ${ROLE_NAME[ask.person.role === 'qa' ? 'admin' : 'qa']}?`, text: CAN[ask.person.role === 'qa' ? 'admin' : 'qa'], button: 'Move' },
   }[ask.action]
@@ -69,18 +75,23 @@ function People({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
             <p className="mt-1 mb-4 text-soft">{CAN[role]}</p>
             <Panel className="overflow-hidden">
               {people.map((p) => (
-                <div key={p.name} data-person={p.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 px-5 py-3.5 not-first:border-t md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_210px]">
-                  <p className="truncate font-medium">{p.name}{p.name === state.user && <span className="font-normal text-muted"> (you)</span>}</p>
+                <div key={p.name} data-person={p.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 px-5 py-3.5 not-first:border-t md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_250px]">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{p.name}{p.name === state.user && <span className="font-normal text-muted"> (you)</span>}</p>
+                    <p className={cx('truncate text-[13px]', p.email ? 'text-soft' : 'text-muted')} title={p.email}>{p.email || 'No email address'}</p>
+                  </div>
                   <p className="text-[13px] max-md:order-last max-md:col-span-2">
-                    {p.mustChange ? <span className="text-warn">Has not chosen a password yet</span> : <span className="text-soft">{p.lastSignIn ? `Signed in ${ago(p.lastSignIn)}` : 'No sign-in recorded'}</span>}
+                    {p.lockedUntil ? <span className="text-bad">Locked until {timeOfDay(p.lockedUntil)}</span> : p.mustChange ? <span className="text-warn">Has not chosen a password yet</span> : <span className="text-soft">{p.lastSignIn ? `Signed in ${ago(p.lastSignIn)}` : 'No sign-in recorded'}</span>}
                   </p>
                   <p className="text-[13px] max-md:order-last max-md:col-span-2">
                     {p.deployments ? <Link href={`/history?q=${encodeURIComponent(p.name)}`} className="text-soft underline-offset-4 hover:text-ink hover:underline">{p.deployments} deployment{p.deployments === 1 ? '' : 's'}</Link> : <span className="text-muted">No deployments</span>}
                   </p>
                   <div className="flex h-8 items-center justify-end gap-1">
+                    {p.lockedUntil && <Button small onClick={() => unlock(p)}><LockOpen size={14} strokeWidth={1.5} />Unlock</Button>}
+                    <IconButton label={`Email address of ${p.name}`} onClick={() => setMail(p)}><Mail size={16} strokeWidth={1.5} /></IconButton>
                     {p.name !== state.user && (
                       <>
-                        <Button small kind="quiet" onClick={() => (setFailed(''), setAsk({ action: 'move', person: p }))}>Move to {ROLE_NAME[role === 'qa' ? 'admin' : 'qa']}</Button>
+                        {!p.lockedUntil && <Button small kind="quiet" onClick={() => (setFailed(''), setAsk({ action: 'move', person: p }))}>Move to {ROLE_NAME[role === 'qa' ? 'admin' : 'qa']}</Button>}
                         <IconButton label={`Reset password of ${p.name}`} onClick={() => (setFailed(''), setAsk({ action: 'reset', person: p }))}><KeyRound size={16} strokeWidth={1.5} /></IconButton>
                         <IconButton label={`Remove ${p.name}`} onClick={() => (setFailed(''), setAsk({ action: 'remove', person: p }))}><Trash2 size={16} strokeWidth={1.5} /></IconButton>
                       </>
@@ -100,13 +111,35 @@ function People({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
       >
         {failed && <Notice tone="bad">{failed}</Notice>}
       </Modal>
+      {mail && <EmailAddress person={mail} onClose={() => setMail(null)} onSaved={() => (setMail(null), void reload())} />}
       {secret && <TemporaryPassword {...secret} onClose={() => setSecret(null)} />}
     </>
   )
 }
 
+function EmailAddress({ person, onClose, onSaved }: { person: Person; onClose: () => void; onSaved: () => void }) {
+  const [email, setEmail] = useState(person.email)
+  const [error, setError] = useState('')
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    api(`/users/${person.name}/email`, 'PUT', { email }).then(onSaved, (e: Error) => setError(e.message))
+  }
+  return (
+    <Modal
+      open onClose={onClose} title={`Email address of ${person.name}`} description="Links to reset a forgotten password are sent here."
+      footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" type="submit" form="email-address">Save</Button></>}
+    >
+      <form id="email-address" onSubmit={submit} className="space-y-4 pt-1">
+        <Field label="Email" type="email" autoComplete="off" autoFocus value={email} onChange={(e) => (setEmail(e.target.value), setError(''))} />
+        {error && <Notice tone="bad">{error}</Notice>}
+      </form>
+    </Modal>
+  )
+}
+
 function AddPerson({ onClose, onAdded }: { onClose: () => void; onAdded: (s: { name: string; password: string }) => void }) {
   const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
   const [role, setRole] = useState<Role>('qa')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -115,7 +148,7 @@ function AddPerson({ onClose, onAdded }: { onClose: () => void; onAdded: (s: { n
     setBusy(true)
     setError('')
     try {
-      const { password } = await api<{ password: string }>('/users', 'POST', { name, role })
+      const { password } = await api<{ password: string }>('/users', 'POST', { name, email, role })
       onAdded({ name: name.trim().toLowerCase(), password })
     } catch (e) {
       setError((e as Error).message)
@@ -129,6 +162,7 @@ function AddPerson({ onClose, onAdded }: { onClose: () => void; onAdded: (s: { n
     >
       <form id="add-person" onSubmit={submit} className="space-y-5 pt-1">
         <Field label="Username" hint="Lowercase letters, numbers, dots or dashes" placeholder="firstname.lastname" autoFocus autoComplete="off" autoCapitalize="none" required value={name} onChange={(e) => (setName(e.target.value), setError(''))} />
+        <Field label="Email" hint="Optional. Lets them reset a forgotten password themselves." type="email" autoComplete="off" value={email} onChange={(e) => (setEmail(e.target.value), setError(''))} />
         <div>
           <p className="mb-1.5 text-[13px] text-soft">Team</p>
           <Segmented label="Team" value={role} options={ROLES} onChange={setRole} />
@@ -159,7 +193,7 @@ function TemporaryPassword({ name, password, onClose }: { name: string; password
   )
 }
 
-const KINDS = [['all', 'All'], ['deploy', 'Deployments'], ['service', 'Restarts'], ['site', 'Sites'], ['team', 'Team'], ['signin', 'Sign-ins']] as const
+const KINDS = [['all', 'All'], ['deploy', 'Deployments'], ['service', 'Restarts'], ['site', 'Sites'], ['team', 'Team'], ['signin', 'Sign-ins'], ['email', 'Email']] as const
 
 function ActivityList() {
   const { data, error } = useApi<Activity[]>('/activity', 15_000)

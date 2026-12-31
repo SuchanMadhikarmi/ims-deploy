@@ -5,7 +5,7 @@ import type { Activity, Deployment, LogLine, Role, Site } from '../shared/types.
 import { DEFAULT_SITES } from '../shared/default-sites.ts'
 
 /** Users from before roles existed have none stored. They had full access, so they stay admins. */
-export type User = { salt: string; hash: string; role?: Role; mustChange?: boolean }
+export type User = { salt: string; hash: string; role?: Role; mustChange?: boolean; email?: string }
 export type StoredDeployment = Deployment & { log: LogLine[] }
 
 /** Writes to a temporary file first, so a crash can never leave half a file. */

@@ -13,6 +13,7 @@ import { EnvironmentsPage } from './pages/Environments.tsx'
 import { HistoryPage } from './pages/History.tsx'
 import { LivePage } from './pages/Live.tsx'
 import { Login } from './pages/Login.tsx'
+import { ResetPassword, SignedOutPage } from './pages/ResetPassword.tsx'
 import { SitesPage } from './pages/Sites.tsx'
 import { TeamPage } from './pages/Team.tsx'
 import './styles.css'
@@ -31,6 +32,8 @@ function App() {
   useEffect(() => {
     session.onExpired = () => setSignedOut(true)
   }, [])
+  const [path, go] = useLocation()
+  if (path === '/reset') return <ResetPassword onDone={() => (setSignedOut(true), go('/', { replace: true }))} />
   if (signedOut) return <Login onDone={() => setSignedOut(false)} />
   return <Shell onSignOut={() => setSignedOut(true)} />
 }
@@ -41,15 +44,10 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   if (!state) return <main className="grid min-h-dvh place-items-center text-soft">{error ?? 'Loading'}</main>
 
   if (state.mustChange) return (
-    <main className="grid min-h-dvh place-items-center p-6">
-      <div className="w-full max-w-80">
-        <Mark size={40} />
-        <h1 className="display mt-6 text-[32px]">Hello {state.user}</h1>
-        <p className="mt-2 mb-8 text-base text-soft">Choose your own password. Nobody else will know it, so your deployments are recorded under your name.</p>
-        <ChoosePassword user={state.user} currentLabel="Temporary password" onDone={reload} />
-        <Button kind="quiet" className="mt-3 w-full" onClick={() => api('/logout', 'POST').then(onSignOut, () => {})}>Sign out</Button>
-      </div>
-    </main>
+    <SignedOutPage title={`Hello ${state.user}`} text="Choose your own password. Nobody else will know it, so your deployments are recorded under your name.">
+      <ChoosePassword user={state.user} currentLabel="Temporary password" onDone={reload} />
+      <Button kind="quiet" className="mt-3 w-full" onClick={() => api('/logout', 'POST').then(onSignOut, () => {})}>Sign out</Button>
+    </SignedOutPage>
   )
 
   const admin = state.role === 'admin'
