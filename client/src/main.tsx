@@ -1,24 +1,29 @@
-import { Globe, History, Layers, LogOut, Moon, Rocket, Sun, type LucideIcon } from 'lucide-react'
+import { Globe, History, Layers, LogOut, Moon, Rocket, Sun, Users, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Link, Route, Switch, useLocation } from 'wouter'
 import { api, session, useApi } from './api.ts'
-import { AppContext, type AppState } from './app-state.ts'
+import { AppContext, useAppState, type AppState } from './app-state.ts'
+import { ROLE_NAME } from '../../shared/types.ts'
+import { ChoosePassword } from './components/ChoosePassword.tsx'
 import { Mark } from './components/Mark.tsx'
-import { cx, Dot, IconButton, Notice } from './components/ui.tsx'
+import { Button, cx, Dot, IconButton, Modal, Notice } from './components/ui.tsx'
 import { DeployPage } from './pages/Deploy.tsx'
 import { EnvironmentsPage } from './pages/Environments.tsx'
 import { HistoryPage } from './pages/History.tsx'
 import { LivePage } from './pages/Live.tsx'
 import { Login } from './pages/Login.tsx'
 import { SitesPage } from './pages/Sites.tsx'
+import { TeamPage } from './pages/Team.tsx'
 import './styles.css'
 
-const NAV: [string, string, LucideIcon][] = [
+/** The last value marks pages for DevOps only. The server enforces the same rule. */
+const NAV: [string, string, LucideIcon, boolean?][] = [
   ['/', 'Deploy', Rocket],
   ['/environments', 'Environments', Layers],
   ['/history', 'History', History],
-  ['/sites', 'Sites', Globe],
+  ['/sites', 'Sites', Globe, true],
+  ['/team', 'Team', Users, true],
 ]
 
 function App() {
@@ -35,6 +40,20 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const [path] = useLocation()
   if (!state) return <main className="grid min-h-dvh place-items-center text-soft">{error ?? 'Loading'}</main>
 
+  if (state.mustChange) return (
+    <main className="grid min-h-dvh place-items-center p-6">
+      <div className="w-full max-w-80">
+        <Mark size={40} />
+        <h1 className="display mt-6 text-[32px]">Hello {state.user}</h1>
+        <p className="mt-2 mb-8 text-base text-soft">Choose your own password. Nobody else will know it, so your deployments are recorded under your name.</p>
+        <ChoosePassword user={state.user} currentLabel="Temporary password" onDone={reload} />
+        <Button kind="quiet" className="mt-3 w-full" onClick={() => api('/logout', 'POST').then(onSignOut, () => {})}>Sign out</Button>
+      </div>
+    </main>
+  )
+
+  const admin = state.role === 'admin'
+  const nav = NAV.filter(([, , , adminOnly]) => admin || !adminOnly)
   const { active } = state
   const up = state.nginx === 'active'
   return (
@@ -47,10 +66,10 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
               <p className="font-semibold tracking-[-0.02em]">IMS Deploy</p>
               <p className="truncate font-mono text-xs text-muted" title={state.hostname}>{state.demo ? 'demo' : state.hostname}</p>
             </div>
-            <div className="flex md:hidden"><ThemeButton /><SignOut onDone={onSignOut} /></div>
+            <div className="flex items-center md:hidden"><AccountButton /><ThemeButton /><SignOut onDone={onSignOut} /></div>
           </div>
           <nav className="flex gap-0.5 overflow-x-auto px-2 pb-2 md:flex-col">
-            {NAV.map(([to, label, Icon]) => {
+            {nav.map(([to, label, Icon]) => {
               const here = to === '/' ? path === '/' || path.startsWith('/deployments') : path.startsWith(to)
               return (
                 <Link key={to} href={to} aria-current={here ? 'page' : undefined} className={cx('flex h-10 items-center gap-3 rounded-lg px-3 whitespace-nowrap transition-colors', here ? 'bg-raised font-medium text-ink' : 'text-soft hover:bg-raised/60 hover:text-ink')}>
@@ -61,7 +80,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           </nav>
           <div className="mt-auto hidden border-t p-3 md:block">
             <p className="flex items-center gap-2 px-1.5 pb-2 text-[13px] text-soft"><Dot tone={up ? 'ok' : 'bad'} /><span className="font-mono text-xs">nginx</span>{up ? 'running' : state.nginx}</p>
-            <div className="flex items-center"><span className="min-w-0 flex-1 truncate px-1.5">{state.user}</span><ThemeButton /><SignOut onDone={onSignOut} /></div>
+            <div className="flex items-center"><div className="min-w-0 flex-1"><AccountButton /></div><ThemeButton /><SignOut onDone={onSignOut} /></div>
           </div>
         </aside>
         <div className="min-w-0">
@@ -82,13 +101,34 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
               <Route path="/deployments/:id">{(p) => <LivePage key={p.id} id={Number(p.id)} />}</Route>
               <Route path="/environments" component={EnvironmentsPage} />
               <Route path="/history" component={HistoryPage} />
-              <Route path="/sites" component={SitesPage} />
+              {admin && <Route path="/sites" component={SitesPage} />}
+              {admin && <Route path="/team" component={TeamPage} />}
+              {!admin && <Route path="/sites">Only DevOps can open this page.</Route>}
+              {!admin && <Route path="/team">Only DevOps can open this page.</Route>}
               <Route>This page does not exist. <Link href="/" className="underline underline-offset-4">Go to Deploy</Link></Route>
             </Switch>
           </main>
         </div>
       </div>
     </AppContext>
+  )
+}
+
+/** Who is signed in, and the way to change your own password. */
+function AccountButton() {
+  const { state } = useAppState()
+  const [open, setOpen] = useState(false)
+  const [saved, setSaved] = useState(false)
+  return (
+    <>
+      <button type="button" title="Change your password" onClick={() => (setSaved(false), setOpen(true))} className="block max-w-full rounded-md px-1.5 py-1 text-left transition-colors hover:bg-raised">
+        <span className="block truncate">{state.user}</span>
+        <span className="block text-xs text-muted">{ROLE_NAME[state.role]}</span>
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Change your password" description="You stay signed in here. Other devices are signed out.">
+        {saved ? <Notice tone="ok">Your password was changed.</Notice> : <ChoosePassword user={state.user} currentLabel="Current password" onDone={() => setSaved(true)} />}
+      </Modal>
+    </>
   )
 }
 

@@ -1,10 +1,11 @@
 // Plain JSON files under data/. One process owns them, so no database is needed.
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Deployment, LogLine, Site } from '../shared/types.ts'
+import type { Activity, Deployment, LogLine, Role, Site } from '../shared/types.ts'
 import { DEFAULT_SITES } from '../shared/default-sites.ts'
 
-export type User = { salt: string; hash: string }
+/** Users from before roles existed have none stored. They had full access, so they stay admins. */
+export type User = { salt: string; hash: string; role?: Role; mustChange?: boolean }
 export type StoredDeployment = Deployment & { log: LogLine[] }
 
 /** Writes to a temporary file first, so a crash can never leave half a file. */
@@ -60,6 +61,28 @@ export class Store {
   }
   saveUsers(users: Record<string, User>) {
     writeJson(join(this.dir, 'users.json'), users)
+  }
+
+  /** One line per event, only ever added to. */
+  record(user: string, kind: Activity['kind'], text: string, ip: string) {
+    const entry: Activity = { t: Date.now(), user, kind, text, ip }
+    appendFileSync(join(this.dir, 'activity.jsonl'), `${JSON.stringify(entry)}\n`, { mode: 0o600 })
+  }
+  /** Newest first. */
+  activity(): Activity[] {
+    let text = ''
+    try {
+      text = readFileSync(join(this.dir, 'activity.jsonl'), 'utf8')
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    }
+    return text.split('\n').flatMap((line) => {
+      try {
+        return [JSON.parse(line) as Activity]
+      } catch {
+        return [] // the empty last line, or one cut off by a power failure
+      }
+    }).reverse()
   }
 
   private file = (id: number) => join(this.dir, 'deployments', `${id}.json`)

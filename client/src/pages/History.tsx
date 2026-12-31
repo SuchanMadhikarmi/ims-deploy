@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'wouter'
+import { Link, useSearch } from 'wouter'
 import type { Deployment, LogLine, Status } from '../../../shared/types.ts'
 import { useApi } from '../api.ts'
 import { useAppState } from '../app-state.ts'
@@ -15,7 +15,7 @@ export function HistoryPage() {
   const { state } = useAppState()
   const { data, error } = useApi<Deployment[]>('/deployments', state.active ? 3000 : 30_000)
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>('all')
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(new URLSearchParams(useSearch()).get('q') ?? '')
   const [limit, setLimit] = useState(50)
   const [open, setOpen] = useState<number | null>(null)
 

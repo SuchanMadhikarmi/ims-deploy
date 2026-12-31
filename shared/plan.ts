@@ -98,7 +98,7 @@ export function buildSmartPlan(
   const candidates = sites.filter((s) => s.domain.toLowerCase() === parsed.domain?.toLowerCase())
 
   if (!parsed.domain) errors.push('No domain found in the message.')
-  else if (!parsed.domainKnown) errors.push(`${parsed.domain} is not set up yet. Add it under Sites first.`)
+  else if (!parsed.domainKnown) errors.push(`${parsed.domain} is not set up yet. An admin can add it under Sites.`)
   if (parsed.otherDomains.length)
     warnings.push(`The message also mentions ${parsed.otherDomains.join(', ')}. Only ${parsed.domain} will be deployed.`)
 

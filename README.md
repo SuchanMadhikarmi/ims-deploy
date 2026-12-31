@@ -11,7 +11,7 @@ npm ci
 npm run demo
 ```
 
-Open http://127.0.0.1:4100 and sign in as `demo` / `demo` (or `asha` / `demo` as a second person). Demo mode uses the real deployment code on throwaway git repositories in `.demo/`, with pretend services. It never touches nginx, systemd or real sites.
+Open http://127.0.0.1:4100 and sign in as `demo` / `demo` (DevOps) or `asha` / `demo` (QA). Demo mode uses the real deployment code on throwaway git repositories in `.demo/`, with pretend services. It never touches nginx, systemd or real sites.
 
 For UI work, run `IMS_DEMO=1 npm start` and `npm run dev` in two terminals.
 
@@ -38,14 +38,26 @@ Keep `updatedsmart.sh` until these pass. Do not use both at the same time: the s
 
 | Task | How |
 |---|---|
-| Add a user or change a password | `./deploy/add-user.sh` |
-| Remove a user | `./deploy/add-user.sh --remove NAME` |
-| Add or change a site | Sites page |
+| Add, move or remove people | Team page (DevOps only) |
+| See who did what | Team page, Activity |
+| Change your own password | Click your name in the sidebar |
+| Locked out of every admin account | `./deploy/add-user.sh` on the server adds an admin or sets a password |
+| Add or change a site | Sites page (DevOps only) |
 | See the app's own log | `sudo journalctl -u ims-deploy -n 50` |
 | Change folders or port | Edit `/etc/ims-deploy.conf`, then `sudo systemctl restart ims-deploy` |
-| Back up | Copy the `data/` folder. It holds sites, users and history |
+| Back up | Copy the `data/` folder. It holds sites, users, history and the activity log |
 
-Everyone who can sign in can deploy, restart services and edit sites.
+## Roles
+
+| | DevOps | QA |
+|---|---|---|
+| Deploy, retry, stop, redeploy | Yes | Yes |
+| See environments, service logs and history | Yes | Yes |
+| Restart a service by hand | Yes | No |
+| Edit sites | Yes | No |
+| Manage people, see the activity log | Yes | No |
+
+Give every person their own account. A new account gets a temporary password that works only for choosing a real one, so nobody else knows it and the records can be trusted. Accounts from before roles existed are DevOps.
 
 ## How a deployment works
 

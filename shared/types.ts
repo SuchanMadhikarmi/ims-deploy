@@ -1,4 +1,26 @@
 export type Scope = 'both' | 'backend' | 'frontend'
+/** admin = DevOps, full control. qa = may deploy and look, but not change the setup. */
+export type Role = 'admin' | 'qa'
+export const ROLE_NAME: Record<Role, string> = { admin: 'DevOps', qa: 'QA' }
+
+export interface Person {
+  name: string
+  role: Role
+  /** Has a temporary password and has not chosen their own yet. */
+  mustChange: boolean
+  lastSignIn: number | null
+  deployments: number
+}
+
+export interface Activity {
+  t: number
+  user: string
+  kind: 'signin' | 'deploy' | 'service' | 'site' | 'team'
+  /** Reads as a sentence after the user's name: "restarted nginx". */
+  text: string
+  ip: string
+}
+
 export type RepoKind = 'backend' | 'frontend'
 
 /** One row of data/sites.json: the single source of truth for every screen. */

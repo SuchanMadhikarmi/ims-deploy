@@ -13,6 +13,7 @@ import { ago } from '../format.ts'
 
 export function EnvironmentsPage() {
   const { state, reload: reloadState } = useAppState()
+  const admin = state.role === 'admin'
   const { data, error, loading, reload } = useApi<Environment[]>('/environments', 30_000)
   const [selected, setSelected] = useState<string | null>(null)
   const [logs, setLogs] = useState<string | null>(null)
@@ -39,7 +40,7 @@ export function EnvironmentsPage() {
   const controls = (s: ServiceInfo | null) => s && (
     <>
       <IconButton label={`Logs of ${s.name}`} onClick={() => setLogs(s.name)}><FileText size={16} strokeWidth={1.5} /></IconButton>
-      <IconButton label={`Restart ${s.name}`} disabled={!!state.active || !s.exists} onClick={() => (setResult(null), setRestart(s.name))}><RotateCw size={16} strokeWidth={1.5} /></IconButton>
+      {admin && <IconButton label={`Restart ${s.name}`} disabled={!!state.active || !s.exists} onClick={() => (setResult(null), setRestart(s.name))}><RotateCw size={16} strokeWidth={1.5} /></IconButton>}
     </>
   )
   const parts = (e: Environment): Part[] => {
@@ -84,7 +85,7 @@ export function EnvironmentsPage() {
               tone: up ? 'ok' : 'bad', text: up ? 'running' : state.nginx,
               actions: <>
                 <IconButton label="Logs of nginx" onClick={() => setLogs('nginx')}><FileText size={16} strokeWidth={1.5} /></IconButton>
-                <IconButton label="Restart nginx" disabled={!!state.active} onClick={() => (setResult(null), setRestart('nginx'))}><RotateCw size={16} strokeWidth={1.5} /></IconButton>
+                {admin && <IconButton label="Restart nginx" disabled={!!state.active} onClick={() => (setResult(null), setRestart('nginx'))}><RotateCw size={16} strokeWidth={1.5} /></IconButton>}
               </>,
             }}
           />

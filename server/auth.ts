@@ -1,7 +1,8 @@
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import type { Role } from '../shared/types.ts'
 import type { Store, User } from './store.ts'
 
 const derive = promisify(scrypt) as (pw: string, salt: string, len: number) => Promise<Buffer>
@@ -10,12 +11,27 @@ export const SESSION_DAYS = 7
 
 export const isUsername = (s: string) => /^[a-z0-9][a-z0-9._-]{1,31}$/.test(s)
 
-export async function hashPassword(password: string): Promise<User> {
+export const MIN_PASSWORD = 10
+
+/** Easy to read out and type: no letters or digits that look alike. */
+export function temporaryPassword(): string {
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789'
+  const group = () => Array.from({ length: 4 }, () => letters[randomInt(letters.length)]).join('')
+  return `${group()}-${group()}-${group()}`
+}
+
+export async function hashPassword(password: string): Promise<{ salt: string; hash: string }> {
   const salt = randomBytes(16).toString('hex')
   return { salt, hash: (await derive(password, salt, 64)).toString('hex') }
 }
 
 const same = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b)
+
+export interface Account {
+  name: string
+  role: Role
+  mustChange: boolean
+}
 
 export class Auth {
   private store: Store
@@ -51,16 +67,22 @@ export class Auth {
     const hash = await derive(password, user?.salt ?? 'none', 64)
     if (!user || !same(hash, Buffer.from(user.hash, 'hex'))) return null
     this.failures.delete(ip)
+    return this.token(name, user)
+  }
+
+  token(name: string, user: User): string {
     const exp = Date.now() + SESSION_DAYS * DAY
     return `${name}:${exp}:${this.sign(name, exp, user)}`
   }
 
   /** Changing a password or removing a user ends their sessions, because the hash is part of the signature. */
-  user(token: string | undefined): string | null {
+  account(token: string | undefined): Account | null {
     const [name = '', exp = '', sig = ''] = (token ?? '').split(':')
     const users = this.store.users()
     if (!Object.hasOwn(users, name) || !(Number(exp) > Date.now())) return null
-    return same(Buffer.from(sig), Buffer.from(this.sign(name, Number(exp), users[name]!))) ? name : null
+    const user = users[name]!
+    if (!same(Buffer.from(sig), Buffer.from(this.sign(name, Number(exp), user)))) return null
+    return { name, role: user.role ?? 'admin', mustChange: user.mustChange === true }
   }
 
   private sign(name: string, exp: number, user: User) {

@@ -1,8 +1,8 @@
-// ./deploy/add-user.sh                 add a user or change a password
+// ./deploy/add-user.sh                 add a DevOps admin or change a password (add QA people in the browser)
 // ./deploy/add-user.sh --remove NAME   remove a user
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
-import { hashPassword, isUsername } from './auth.ts'
+import { hashPassword, isUsername, MIN_PASSWORD } from './auth.ts'
 import { config } from './config.ts'
 import { Store } from './store.ts'
 
@@ -14,6 +14,7 @@ if (flag === '--remove') {
   if (!target || !Object.hasOwn(users, target)) fail(`No user named "${target ?? ''}".`)
   delete users[target!]
   store.saveUsers(users)
+  store.record('server', 'team', `removed ${target} from the command line`, 'local')
   console.log(`Removed ${target}.`)
   process.exit()
 }
@@ -38,15 +39,17 @@ const ask = async (q: string, secret = false) => {
 
 const name = (await ask('Username: ')).trim().toLowerCase()
 if (!isUsername(name)) fail('Use 2 to 32 lowercase letters, numbers, dots, dashes or underscores.')
-const password = await ask('Password (at least 10 characters): ', true)
-if (password.length < 10) fail('The password is too short.')
+const password = await ask(`Password (at least ${MIN_PASSWORD} characters): `, true)
+if (password.length < MIN_PASSWORD) fail('The password is too short.')
 if ((await ask('Repeat password: ', true)) !== password) fail('The passwords do not match.')
 rl.close()
 
 const existed = Object.hasOwn(users, name)
-users[name] = await hashPassword(password)
+const role = (existed ? users[name]!.role : undefined) ?? 'admin'
+users[name] = { ...(await hashPassword(password)), role }
 store.saveUsers(users)
-console.log(existed ? `Changed the password for ${name}.` : `Added ${name}.`)
+store.record('server', 'team', `${existed ? 'changed the password of' : 'added'} ${name} from the command line`, 'local')
+console.log(existed ? `Changed the password for ${name}.` : `Added ${name} as a DevOps admin.`)
 
 function fail(message: string): never {
   console.error(message)

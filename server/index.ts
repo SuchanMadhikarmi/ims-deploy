@@ -16,7 +16,7 @@ if (config.demo) {
   services.failNext.set('WEBACCOUNT-REDIRECT.service', 1)
   sys = new System({ ...config, services, timing: { stepDelay: 450, staysUp: 800 } })
   store = new Store(config.dataDir)
-  store.saveUsers({ demo: await hashPassword('demo'), asha: await hashPassword('demo') })
+  store.saveUsers({ demo: { ...(await hashPassword('demo')), role: 'admin' }, asha: { ...(await hashPassword('demo')), role: 'qa' } })
 } else {
   sys = new System(config)
   store = new Store(config.dataDir)

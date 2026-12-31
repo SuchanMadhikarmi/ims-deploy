@@ -1,7 +1,10 @@
 import { createContext, useContext } from 'react'
+import type { Role } from '../../shared/types.ts'
 
 export interface AppState {
   user: string
+  role: Role
+  mustChange: boolean
   hostname: string
   demo: boolean
   nginx: string

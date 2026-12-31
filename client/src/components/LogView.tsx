@@ -70,7 +70,7 @@ export function LogView({ log, step, stepTitle, onClearStep, className }: {
 }
 
 /** navigator.clipboard only exists on https; internal http addresses need the older way. */
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
     return true
