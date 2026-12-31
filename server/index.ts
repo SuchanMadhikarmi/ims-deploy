@@ -17,7 +17,8 @@ if (config.demo) {
   process.env.IMS_HELPER_CONF = createSandbox(config.demoRoot).conf
   const services = new FakeServices(500)
   services.failNext.set('WEBACCOUNT-REDIRECT.service', 1)
-  sys = new System({ ...config, services, timing: { stepDelay: 450, staysUp: 800 } })
+  services.crashNext.set('WEBPOS-REDIRECT.service', 3500)
+  sys = new System({ ...config, services, timing: { stepDelay: 450, staysUp: 800, watch: 6000 } })
   store = new Store(config.dataDir)
   store.saveUsers({ demo: { ...(await hashPassword('demo')), role: 'admin', email: 'demo@example.com' }, asha: { ...(await hashPassword('demo')), role: 'qa', email: 'asha@example.com' } })
   // Demo mode never sends anything. What it would send is in .demo/<port>/outbox.jsonl.

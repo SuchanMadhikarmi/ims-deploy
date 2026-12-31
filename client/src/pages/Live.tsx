@@ -1,15 +1,15 @@
 import { Check, Circle, CircleSlash, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'wouter'
-import type { Decision, Deployment, LogLine, Step, StepKey } from '../../../shared/types.ts'
-import { api, ApiError } from '../api.ts'
+import type { Decision, Deployment, LogLine, ServiceInfo, Step, StepKey } from '../../../shared/types.ts'
+import { api, ApiError, useApi } from '../api.ts'
 import { useAppState } from '../app-state.ts'
 import { LogView } from '../components/LogView.tsx'
 import { planParts, stateText } from '../components/parts.ts'
 import { Schematic, type Part, type PartState } from '../components/Schematic.tsx'
-import { JournalLines } from '../components/ServiceLogs.tsx'
+import { JournalLines, ServiceLogs } from '../components/ServiceLogs.tsx'
 import { Button, cx, Dot, Modal, Mono, Notice, Panel, Pill } from '../components/ui.tsx'
-import { dateTime, duration, memory, refName, sha, STATUS } from '../format.ts'
+import { ago, dateTime, duration, memory, refName, sha, STATUS } from '../format.ts'
 
 type Reply = { deployment: Deployment; log: LogLine[]; now: number }
 const live = (d: Deployment | null) => d?.status === 'running' || d?.status === 'paused'
@@ -58,10 +58,13 @@ function useDeployment(id: number) {
 const DOING: Record<StepKey, string> = {
   check: 'Checking branches, tags and services', backend: 'Updating the backend', lb: 'Updating the load-balance copy',
   frontend: 'Updating the frontend', restart: 'Restarting services',
+  verify: 'Watching the services',
 }
-function headline(d: Deployment): string {
+function headline(d: Deployment, down: number): string {
   if (d.status === 'running') return DOING[d.steps.find((s) => s.state === 'running')?.key ?? 'check']
+  if (d.status === 'paused' && d.steps.at(-1)!.key === 'verify' && d.steps.at(-1)!.state === 'failed') return 'A service stopped'
   if (d.status === 'paused') return `${d.steps.findLast((s) => s.state === 'failed')!.title} failed`
+  if (d.status === 'success' && down) return down === 1 ? 'Deployed, but a service is down' : `Deployed, but ${down} services are down`
   if (d.status === 'success') return 'Deployed and running'
   return STATUS[d.status].label
 }
@@ -71,6 +74,8 @@ export function LivePage({ id }: { id: number }) {
   const { reload } = useAppState()
   const [step, setStep] = useState<StepKey | null>(null)
   const [journal, setJournal] = useState<string | null>(null)
+  const ended = d !== null && !live(d)
+  const now = useApi<ServiceInfo[]>(ended ? `/deployments/${id}/services` : null, 5000)
   const status = d?.status
   useEffect(() => {
     reload()
@@ -78,13 +83,14 @@ export function LivePage({ id }: { id: number }) {
   if (!d) return error ? <Notice tone="bad">{error}</Notice> : <p className="text-soft">Loading</p>
 
   const s = STATUS[d.status]
+  const title = headline(d, now.data?.filter((x) => x.state !== 'active').length ?? 0)
   const opened = d.health.find((h) => h.name === journal)
   return (
     <>
       <div className="mb-8 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-soft"><Pill tone={s.tone} dot live={d.status === 'running'}>{s.label}</Pill>Deployment #{d.id} by {d.user}, {dateTime(d.createdAt)}</p>
-          <h1 key={headline(d)} className="display mt-4 text-[32px] animate-[settle_260ms_var(--ease-out)] sm:text-[40px]">{headline(d)}</h1>
+          <h1 key={title} className="display mt-4 text-[32px] animate-[settle_260ms_var(--ease-out)] sm:text-[40px]">{title}</h1>
           <p className="mt-2 text-base text-soft">{live(d) ? d.plan.domain : d.summary}</p>
         </div>
         <Elapsed d={d} skew={skew} />
@@ -93,7 +99,8 @@ export function LivePage({ id }: { id: number }) {
       <Progress d={d} selected={step} onSelect={(k) => setStep(k === step ? null : k)} />
       <div className="mt-8 space-y-6">
         {d.status === 'paused' && <DecisionBar d={d} onDone={refresh} />}
-        <Schematic {...liveSchematic(d, setJournal)} />
+        {ended && <ServiceStatus services={now.data} error={now.error} />}
+        <Schematic {...liveSchematic(d, now.data, setJournal)} />
         {!live(d) && (
           <div className="flex flex-wrap gap-2">
             <LinkButton href="/" primary>New deployment</LinkButton>
@@ -102,7 +109,7 @@ export function LivePage({ id }: { id: number }) {
         )}
         <LogView log={log} step={step} stepTitle={d.steps.find((x) => x.key === step)?.title} onClearStep={() => setStep(null)} className="h-[440px]" />
       </div>
-      <Modal side open={!!opened} onClose={() => setJournal(null)} title={journal} description="The last journal lines, taken right after the restart">
+      <Modal side open={!!opened} onClose={() => setJournal(null)} title={journal} description="The last journal lines, taken when the service was last checked">
         <JournalLines lines={opened?.log} />
       </Modal>
     </>
@@ -114,10 +121,14 @@ const LinkButton = ({ href, primary, children }: { href: string; primary?: boole
 )
 
 /** Turns the deployment's steps and health checks into the state of each part of the drawing. */
-function liveSchematic(d: Deployment, openJournal: (name: string) => void): React.ComponentProps<typeof Schematic> {
+function liveSchematic(d: Deployment, now: ServiceInfo[] | undefined, openJournal: (name: string) => void): React.ComponentProps<typeof Schematic> {
   const stepOf = (key: StepKey) => d.steps.find((s) => s.key === key)
   const restart = stepOf('restart')!
-  const healthOf = (name: string) => d.health.find((h) => h.name === name)
+  const healthOf = (name: string) => {
+    const h = d.health.find((x) => x.name === name)
+    const current = now?.find((x) => x.name === name)
+    return h && current ? { ...h, ...current, ok: h.ok && current.state === 'active' } : h
+  }
   const next = d.plan.services.find((n) => !healthOf(n))
   const journal = (name: string) => healthOf(name) && <button type="button" onClick={() => openJournal(name)} className="rounded-md px-2 py-1 text-xs text-soft transition-colors hover:bg-thumb hover:text-ink">Journal</button>
 
@@ -158,10 +169,40 @@ function liveSchematic(d: Deployment, openJournal: (name: string) => void): Reac
     proxy: {
       state: n ? (n.ok ? 'done' : 'failed') : active ? 'active' : 'waiting',
       tone: n ? (n.ok ? 'ok' : 'bad') : active ? 'run' : 'muted',
-      text: n ? (n.ok ? 'running' : 'not restarted') : active ? 'restarting' : live(d) ? 'will restart' : 'not restarted',
+      text: n ? (n.ok ? 'running' : n.state === 'active' ? 'not restarted' : stateText(n)) : active ? 'restarting' : live(d) ? 'will restart' : 'not restarted',
       actions: journal('nginx'),
     },
   }
+}
+
+/** The services of this site at this moment. A service can still stop long after a deployment went well. */
+function ServiceStatus({ services, error }: { services?: ServiceInfo[]; error?: string }) {
+  const [logs, setLogs] = useState<string | null>(null)
+  const down = services?.filter((s) => s.state !== 'active').length ?? 0
+  return (
+    <Panel className={cx('overflow-hidden', down > 0 && 'ring-bad/50!')}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 px-5 pt-4 pb-3">
+        <h2 className="text-[15px] font-medium">Service status</h2>
+        <p className="text-[13px] text-muted">Right now, checked every 5 seconds</p>
+      </div>
+      {error && <div className="px-5 pb-4"><Notice tone="warn">{error} Trying again.</Notice></div>}
+      {!services && !error && <p className="px-5 pb-4 text-soft">Loading</p>}
+      <ul>
+        {services?.map((s) => {
+          const up = s.state === 'active'
+          return (
+            <li key={s.name} data-service={s.name} className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-0.5 border-t px-5 py-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]', !up && 'bg-bad/5')}>
+              <p className="flex min-w-0 items-center gap-2.5"><Dot tone={up ? 'ok' : 'bad'} /><Mono>{s.name}</Mono></p>
+              <p className={cx('text-[13px] max-md:order-last max-md:col-span-2', up ? 'text-ok' : 'text-bad')}>{s.exists ? stateText(s) : 'does not exist'}</p>
+              <p className="text-[13px] text-soft tabular-nums max-md:order-last max-md:col-span-2">{up ? `Started ${s.since ? ago(s.since) : ''}, PID ${s.pid}` : 'Open the logs to see why'}</p>
+              <Button small kind={up ? 'quiet' : 'secondary'} onClick={() => setLogs(s.name)}>Logs</Button>
+            </li>
+          )
+        })}
+      </ul>
+      <ServiceLogs name={logs} onClose={() => setLogs(null)} />
+    </Panel>
+  )
 }
 
 /** One segment per step. Choosing a segment filters the log. */
@@ -250,7 +291,7 @@ function DecisionBar({ d, onDone }: { d: Deployment; onDone: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const failed = d.steps.findLast((s) => s.state === 'failed')!
-  const down = failed.key === 'restart' ? d.health.find((h) => !h.ok) : undefined
+  const down = failed.key === 'restart' || failed.key === 'verify' ? d.health.find((h) => !h.ok) : undefined
   const choose = async (choice: Decision) => {
     setBusy(true)
     setError('')
@@ -269,6 +310,7 @@ function DecisionBar({ d, onDone }: { d: Deployment; onDone: () => void }) {
       <p className="text-[15px] break-words text-bad">{failed.error}</p>
       {failed.notes.includes('Previous version restored') && <p className="mt-2 flex items-center gap-2 text-[13px]"><Dot tone="ok" />The previous version of the site is back in place.</p>}
       {d.choices.includes('continue') && <p className="mt-2 text-[13px] text-soft">{next[failed.key]}</p>}
+      {failed.key === 'verify' && <p className="mt-2 text-[13px] text-soft">Retry starts it again and watches it once more. If the new version has a bug, stop here and deploy the previous version.</p>}
       {down && <JournalLines lines={down.log.slice(-8)} className="mt-4 max-h-52" />}
       {error && <div className="mt-3"><Notice tone="bad">{error}</Notice></div>}
       <div className="mt-5 flex flex-wrap gap-2">

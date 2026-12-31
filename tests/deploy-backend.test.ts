@@ -53,7 +53,7 @@ test('a main backend failure is never hidden, and stopping changes nothing else'
   const d = await t.start(p)
   assert.equal(d.status, 'paused')
   assert.deepEqual(d.choices, ['retry', 'continue', 'stop'])
-  assert.deepEqual(state(d), { check: 'done', backend: 'failed', lb: 'pending', frontend: 'pending', restart: 'pending' })
+  assert.deepEqual(state(d), { check: 'done', backend: 'failed', lb: 'pending', frontend: 'pending', restart: 'pending', verify: 'pending' })
 
   assert.throws(() => t.deployer.start({ user: 'other', mode: 'smart', message: null, plan: p }), Busy)
   await assert.rejects(t.deployer.restartService('nginx'), Busy)
@@ -72,7 +72,7 @@ test('continuing skips the load-balance copy and the failed service', async () =
   t.deployer.decision(d.id, 'continue', 'tester')
   const end = await t.settle(d.id)
   assert.equal(end.status, 'partial')
-  assert.deepEqual(state(end), { check: 'done', backend: 'failed', lb: 'skipped', frontend: 'done', restart: 'done' })
+  assert.deepEqual(state(end), { check: 'done', backend: 'failed', lb: 'skipped', frontend: 'done', restart: 'done', verify: 'done' })
   assert.deepEqual(t.services.restarts, ['nginx'])
   clean()
 })
@@ -102,6 +102,45 @@ test('a failed restart is never reported as success; retry restarts only that se
   const end = await t.settle(e.id)
   assert.equal(end.status, 'partial')
   assert.match(end.summary!, /Not restarted successfully: nginx\./)
+})
+
+test('a service that stops while it is being watched is not a success; retry starts it again', async () => {
+  t.services.crashNext.set('WEBPOSLOADONE.service', 30)
+  const d = await t.start(t.plan('backend', 'variantBEQA-v0.1.0', null, QA))
+  assert.equal(d.status, 'paused')
+  assert.deepEqual([state(d).restart, state(d).verify], ['done', 'failed'])
+  assert.match(d.steps.at(-1)!.error!, /^WEBPOSLOADONE\.service started, but stopped again/)
+  assert.deepEqual(d.health.filter((h) => !h.ok).map((h) => [h.name, h.state]), [['WEBPOSLOADONE.service', 'failed']])
+  assert.ok(t.deployer.get(d.id)!.log.some((l) => l.step === 'verify' && /Unhandled exception/.test(l.text)))
+  t.services.restarts.length = 0
+  t.deployer.decision(d.id, 'retry', 'tester')
+  const end = await t.settle(d.id)
+  assert.equal(end.status, 'success')
+  assert.ok(end.health.every((h) => h.ok))
+  assert.deepEqual(t.services.restarts, ['WEBPOSLOADONE.service'])
+
+  t.services.crashNext.set('WEBPOSLOADONE.service', 30)
+  const e = await t.start(t.plan('backend', 'variantBEQA-v0.1.0', null, QA))
+  t.deployer.decision(e.id, 'stop', 'tester')
+  const stopped = await t.settle(e.id)
+  assert.equal(stopped.status, 'partial')
+  assert.match(stopped.summary!, /Stopped soon after the restart: WEBPOSLOADONE\.service\./)
+  await t.services.restart('WEBPOSLOADONE.service')
+})
+
+test('a service that systemd starts again while it is being watched is not a success', async () => {
+  const real = t.services.show.bind(t.services)
+  t.services.show = async (n) => {
+    const s = await real(n)
+    const watching = t.deployer.active?.steps.at(-1)!.state === 'running'
+    return n === 'nginx' && watching ? { ...s, pid: s.pid + 1 } : s
+  }
+  const d = await t.start(t.plan('backend', 'variantBEQA-v0.1.0', null, QA))
+  t.services.show = real
+  assert.equal(d.status, 'paused')
+  assert.match(d.steps.at(-1)!.error!, /^nginx started, but stopped again/)
+  t.deployer.decision(d.id, 'retry', 'tester')
+  assert.equal((await t.settle(d.id)).status, 'success')
 })
 
 test('a service that comes up and then restarts itself is unhealthy', async () => {

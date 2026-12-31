@@ -84,9 +84,11 @@ export function createSandbox(root: string, folders?: string[]) {
   return { ...dirs, work, conf }
 }
 
-/** Services that exist only in memory. `failNext` makes the next restarts of a service fail. */
+/** Services that exist only in memory. `failNext` makes the next restarts of a service fail.
+ *  `crashNext` lets the next restart work, and stops the service that many milliseconds later. */
 export class FakeServices implements Services {
   readonly failNext = new Map<string, number>()
+  readonly crashNext = new Map<string, number>()
   readonly restarts: string[] = []
   private units = new Map<string, ServiceInfo>()
   private delay: number
@@ -121,10 +123,14 @@ export class FakeServices implements Services {
     this.restarts.push(name)
     await sleep(this.delay)
     const failures = this.failNext.get(name) ?? 0
+    const fail = () => this.units.set(name, { name, exists: true, state: 'failed', sub: 'failed', pid: 0, since: Date.now(), memory: null })
     if (failures > 0) {
       this.failNext.set(name, failures - 1)
-      this.units.set(name, { name, exists: true, state: 'failed', sub: 'failed', pid: 0, since: Date.now(), memory: null })
+      fail()
     } else this.units.set(name, this.up(name, Date.now()))
+    const crash = this.crashNext.get(name)
+    if (crash !== undefined) setTimeout(fail, crash)
+    this.crashNext.delete(name)
     return true
   }
 }

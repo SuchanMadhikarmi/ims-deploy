@@ -76,8 +76,11 @@ Emails cover what runs in this app, not `updatedsmart.sh` started by hand.
 1. **Check.** Fetches every repository and confirms that the branches, tags and services exist. If anything is wrong it stops here and nothing has changed.
 2. **Backend**, then its **load-balance copy**, then **Frontend**: checkout, pull, and the tag if there is one.
 3. **Restart** nginx and the updated services. Each must come up within 5 seconds and stay up for 2 more.
+4. **Service status.** Watches everything it restarted for 30 more seconds, because an error in new code often stops a service only after a while. If one stops or restarts itself, the deployment is not called successful.
 
-If step 2 or 3 fails, the deployment waits for someone to choose Retry, Continue anyway or Stop. Nobody else can deploy until then.
+The result page then keeps showing how the services of that site are doing now, also for older deployments.
+
+If step 2, 3 or 4 fails, the deployment waits for someone to choose Retry, Continue anyway or Stop. Nobody else can deploy until then.
 
 **Frontends that keep their base href** (a switch on the Sites page): `index.html` is backed up, removed, updated from git, and gets this server's `<base href>` written back. If anything fails, the previous version is restored.
 

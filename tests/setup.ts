@@ -21,7 +21,7 @@ export function setup(folders?: string[]) {
   const services = new FakeServices()
   const sys = new System({
     helper: [HELPER], backendBase: box.backend, frontendBase: box.frontend, services,
-    timing: { poll: 5, upWithin: 30, staysUp: 5 },
+    timing: { poll: 5, upWithin: 30, staysUp: 5, watch: 60 },
   })
   const store = new Store(join(root, 'data'))
   const deployer = new Deployer(store, sys)

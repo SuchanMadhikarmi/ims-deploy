@@ -43,6 +43,14 @@ test('deploys only the plan that was confirmed', async () => {
   const all = (await call('GET', `/api/deployments/${id}`)).json()
   const rest = (await call('GET', `/api/deployments/${id}?after=3`)).json()
   assert.equal(rest.log.length, all.log.length - 3)
+  // The status afterwards is read live, not from the record.
+  const services = async () => Object.fromEntries((await call('GET', `/api/deployments/${id}/services`)).json().map((s: { name: string; state: string }) => [s.name, s.state]))
+  assert.deepEqual(await services(), { nginx: 'active', 'WEBPOS-REDIRECT.service': 'active' })
+  t.services.failNext.set('WEBPOS-REDIRECT.service', 1)
+  await t.services.restart('WEBPOS-REDIRECT.service')
+  assert.equal((await services())['WEBPOS-REDIRECT.service'], 'failed')
+  await t.services.restart('WEBPOS-REDIRECT.service')
+  assert.equal((await call('GET', '/api/deployments/999/services')).statusCode, 404)
   assert.equal(all.deployment.user, 'ram')
 })
 

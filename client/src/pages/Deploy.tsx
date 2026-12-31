@@ -15,6 +15,7 @@ const SCOPES = [['both', 'Both'], ['backend', 'Backend only'], ['frontend', 'Fro
 const SAMPLES = [
   ['Normal release', 'frontend: preReleaseWEBPOS-Variant-v0.2.0\nbackend: preReleaseVariantBE-v0.13.0\nPlease update the above channel in: variantqa.himshang.com.np'],
   ['Account release, service fails once', 'Frontend: preReleaseWebAccount-v0.9.0\nBackend: accountBEQA-v1.4.0 3.113.297\nPlease update the above channel in: webredirect.himshang.com.np'],
+  ['Service crashes later', 'backend: variantBEQA-v0.1.0\nfrontend: preReleaseWEBPOS-Variant-v0.2.0\nPlease update the above channel in: webredirect.himshang.com.np'],
   ['Broken frontend release', 'frontend: preReleaseWebAccount-v0.9.1\nbackend: accountBEQA-v1.4.0\nPlease update the above channel in: variantqa.himshang.com.np'],
 ] as const
 

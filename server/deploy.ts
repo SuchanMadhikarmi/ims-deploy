@@ -1,8 +1,9 @@
-// Runs one deployment at a time: check, backend, load-balance copy, frontend, restarts.
+// Runs one deployment at a time: check, backend, load-balance copy, frontend, restarts, service status.
 import type {
   Decision, Deployment, LogLevel, Plan, RepoInfo, RepoKind, RepoTarget, Step, StepKey,
 } from '../shared/types.ts'
 import { patchBaseHref, readBaseHref } from '../shared/base-href.ts'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { Store, StoredDeployment } from './store.ts'
 import { reason, type System } from './system.ts'
 
@@ -75,7 +76,7 @@ export class Deployer {
     const steps = [step('check', 'Check')]
     for (const key of ['backend', 'lb', 'frontend'] as const)
       if (plan[key]) steps.push(step(key, LABEL[key]))
-    steps.push(step('restart', 'Restart services'))
+    steps.push(step('restart', 'Restart services'), step('verify', 'Service status'))
 
     const d: StoredDeployment = {
       id: this.store.nextId(), ...input, status: 'running', choices: [], summary: null, steps,
@@ -133,6 +134,7 @@ export class Deployer {
         try {
           if (step.key === 'check') await this.check(d, step)
           else if (step.key === 'restart') await this.restart(d, step)
+          else if (step.key === 'verify') await this.verify(d, step)
           else await this.deployRepo(d, step, step.key)
           Object.assign(step, { state: 'done', endedAt: Date.now() })
           break
@@ -271,23 +273,56 @@ export class Deployer {
     const names = ['nginx']
     if (d.plan.backend && done('backend')) names.push(d.plan.backend.service)
     if (d.plan.lb && done('lb')) names.push(d.plan.lb.service)
+    // On a retry, leave alone what is already fine.
+    await this.restartEach(d, 'restart', [...new Set(names)].filter((n) => !d.health.some((h) => h.name === n && h.ok)))
+    step.notes.push(names.length === 1 ? 'nginx restarted' : `${names.length} services restarted`)
+  }
+
+  /** Watches everything that was restarted. An error in the new code often stops a service only after some seconds. */
+  private async verify(d: StoredDeployment, step: Step) {
+    // Only on a retry: start what went down while it was being watched.
+    await this.restartEach(d, 'verify', d.health.filter((h) => !h.ok).map((h) => h.name))
+    const { watch, poll } = this.sys.timing
+    const seconds = Math.round(watch / 1000)
+    this.log(d, 'verify', 'info', `Watching ${list(d.health.map((h) => h.name))} for ${seconds} seconds`)
+    const end = Date.now() + watch
+    let now = d.health.map((h) => ({ ...h }))
+    while (now.every((h) => h.ok) && Date.now() < end) {
+      await sleep(poll)
+      now = await Promise.all(d.health.map(async (h) => {
+        const info = await this.sys.services.show(h.name)
+        return { ...h, ...info, ok: info.state === 'active' && info.pid === h.pid }
+      }))
+    }
+    d.health = await Promise.all(now.map(async (h) => ({ ...h, log: await this.sys.services.logs(h.name, 25) })))
+    for (const h of d.health) {
+      if (h.ok) this.log(d, 'verify', 'ok', `${h.name} is ${h.state} (${h.sub}), PID ${h.pid}`)
+      else {
+        this.log(d, 'verify', 'error', h.state === 'active' ? `${h.name} crashed and was started again` : `${h.name} is ${h.state} (${h.sub})`)
+        for (const l of h.log) this.log(d, 'verify', 'out', l)
+      }
+    }
+    const down = d.health.filter((h) => !h.ok)
+    if (down.length) throw new Error(`${list(down.map((h) => h.name))} started, but stopped again soon after. The log shows why.`)
+    step.notes.push(`Still running after ${seconds} seconds`)
+  }
+
+  private async restartEach(d: StoredDeployment, step: StepKey, names: string[]) {
     const failed: string[] = []
-    for (const name of new Set(names)) {
-      if (d.health.some((h) => h.name === name && h.ok)) continue // already fine, this is a retry
-      this.log(d, 'restart', 'cmd', `systemctl restart ${name}`)
-      const { ok, accepted, info } = await this.sys.restartAndCheck(name, (l) => this.log(d, 'restart', 'out', l))
+    for (const name of names) {
+      this.log(d, step, 'cmd', `systemctl restart ${name}`)
+      const { ok, accepted, info } = await this.sys.restartAndCheck(name, (l) => this.log(d, step, 'out', l))
       const log = await this.sys.services.logs(name, 25)
       d.health = [...d.health.filter((h) => h.name !== name), { ...info, ok, log }]
-      if (ok) this.log(d, 'restart', 'ok', `${name} is ${info.state} (${info.sub}), PID ${info.pid}`)
+      if (ok) this.log(d, step, 'ok', `${name} is ${info.state} (${info.sub}), PID ${info.pid}`)
       else {
         failed.push(name)
-        this.log(d, 'restart', 'error', accepted ? `${name} did not stay up: ${info.state} (${info.sub})` : `${name} could not be restarted. It is ${info.state} (${info.sub}).`)
-        for (const l of log) this.log(d, 'restart', 'out', l)
+        this.log(d, step, 'error', accepted ? `${name} did not stay up: ${info.state} (${info.sub})` : `${name} could not be restarted. It is ${info.state} (${info.sub}).`)
+        for (const l of log) this.log(d, step, 'out', l)
       }
       this.changed()
     }
     if (failed.length) throw new Error(`Could not restart properly: ${list(failed)}. The log shows why.`)
-    step.notes.push(names.length === 1 ? 'nginx is running' : `${names.length} services running`)
   }
 
   // ---- helpers ---------------------------------------------------------------
@@ -304,10 +339,11 @@ export class Deployer {
     const missed = (['backend', 'lb', 'frontend'] as const).filter((k) => d.plan[k] && !updated.includes(k))
     const wanted = updated.flatMap((k) => (k === 'frontend' ? ['nginx'] : ['nginx', d.plan[k]!.service]))
     const down = [...new Set(wanted)].filter((n) => !d.health.some((h) => h.name === n && h.ok))
+    const restarted = d.steps.some((s) => s.key === 'restart' && s.state === 'done')
     return [
       updated.length ? `Updated: ${list(updated.map((k) => d.plan[k]!.folder))}.` : '',
       missed.length ? `Not updated: ${list(missed.map((k) => d.plan[k]!.folder))}.` : '',
-      down.length ? `Not restarted successfully: ${list(down)}.` : '',
+      down.length ? `${restarted ? 'Stopped soon after the restart' : 'Not restarted successfully'}: ${list(down)}.` : '',
     ].filter(Boolean).join(' ')
   }
 

@@ -66,8 +66,8 @@ export class System {
   readonly helperCmd: string[]
   readonly bases: Record<RepoKind, string>
   readonly services: Services
-  /** How long a restarted service gets to come up, and must then stay up. */
-  readonly timing: { poll: number; upWithin: number; staysUp: number; stepDelay: number }
+  /** How long a restarted service gets to come up, and must then stay up. At the end all of them are watched for longer. */
+  readonly timing: { poll: number; upWithin: number; staysUp: number; watch: number; stepDelay: number }
 
   constructor(o: {
     helper: string[]
@@ -79,7 +79,7 @@ export class System {
     this.helperCmd = o.helper
     this.bases = { backend: o.backendBase, frontend: o.frontendBase }
     this.services = o.services ?? new Systemd(this.helperCmd)
-    this.timing = { poll: 500, upWithin: 5000, staysUp: 2000, stepDelay: 0, ...o.timing }
+    this.timing = { poll: 500, upWithin: 5000, staysUp: 2000, watch: 30_000, stepDelay: 0, ...o.timing }
   }
 
   async helper(args: string[], opts?: RunOptions) {

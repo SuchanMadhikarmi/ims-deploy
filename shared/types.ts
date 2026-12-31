@@ -99,7 +99,7 @@ export interface ServiceInfo {
   memory: number | null
 }
 
-export type StepKey = 'check' | 'backend' | 'lb' | 'frontend' | 'restart'
+export type StepKey = 'check' | 'backend' | 'lb' | 'frontend' | 'restart' | 'verify'
 export type StepState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
 export interface Step {
   key: StepKey

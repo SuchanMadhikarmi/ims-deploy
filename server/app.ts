@@ -412,6 +412,16 @@ export function buildApp(store: Store, sys: System, deployer: Deployer, mailer =
     return { deployment, log: log.slice(Math.max(0, Number(req.query.after) || 0)), now: Date.now() }
   })
 
+  /** How the services of that site are doing now, which may differ from when the deployment ended. */
+  app.get<{ Params: { id: string } }>('/api/deployments/:id/services', async (req) => {
+    const d = deployer.get(Number(req.params.id))
+    if (!d) throw new HttpError(404, 'This deployment does not exist.')
+    const { backend, frontend, services } = d.plan
+    const site = store.sites.find((s) => (backend ? s.backendFolder === backend.folder : s.frontendFolder === frontend?.folder))
+    const names = new Set(['nginx', ...services, site?.backendService, site?.lbService].filter((n) => !!n))
+    return Promise.all([...names].map((n) => sys.services.show(n!)))
+  })
+
   app.post('/api/deployments', async (req) => {
     const b = obj(req.body)
     const scope = b.scope as Scope
